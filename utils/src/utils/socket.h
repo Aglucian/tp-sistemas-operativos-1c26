@@ -24,6 +24,7 @@ typedef struct{
 
 int crear_servidor(char*, t_log*);
 void* esperar_cliente(void*);
+int recibir_operacion(void*);
 void handshake_server(int, t_log*);
 void* atender_cliente(void*);
 void iniciar_servidor(char*, char*, t_log*, pthread_t*);

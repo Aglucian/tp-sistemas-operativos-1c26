@@ -18,6 +18,7 @@ t_config* iniciar_config(char* ruta)
 	if (nuevo_config == NULL) {
     	// ¡No se pudo crear el config!
     	// Terminemos el programa
+		printf("pincho config");
 		abort();
 	}
 
