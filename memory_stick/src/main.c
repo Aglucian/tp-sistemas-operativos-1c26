@@ -40,6 +40,10 @@ log_info(logger, "Memoria de %d bytes reservada", tamano_memoria);
 conexion_kernel_memory = crear_conexion(config_memory_stick.ip_kernel_memory, config_memory_stick.puerto_kernel_memory);
 handshake_cliente(conexion_kernel_memory, logger);
 log_info(logger, "Conexión creada con Kernel Memory");
+    if (conexion_kernel_memory == -1) {
+        log_error(logger, "No se pudo conectar a Kernel Memory");
+        exit(EXIT_FAILURE);
+    }
 
 // escuchar conexiones de CPUs -- rol servidor
 char* puerto_escucha = config_memory_stick.puerto_escucha;
@@ -53,7 +57,8 @@ while (1) {
     if (*socket_cpu != -1) {
         log_info(logger, "Nueva CPU conectada");
         
-        /*int id_cpu = */handshake_server(*socket_cpu, logger); // handshake_server no devuelve id
+        int id_cpu = 0; //todavia no recibimos el id
+        handshake_server(*socket_cpu, logger); 
         
         if(id_cpu != -1){
         // argumentos para el hilo
@@ -61,15 +66,14 @@ while (1) {
         args->socket_cliente = *socket_cpu;
         args->logger = logger;
         args->memoria_principal = memoria_principal;
-        args->id_cpu = 0/*id_cpu*/;
-
-        free(socket_cpu);
+        args->id_cpu = id_cpu;
 
         pthread_t thread;
         pthread_create(&thread, NULL, (void*) atender_cliente_cpu, (void*)args);
         pthread_detach(thread);
+        free(socket_cpu);
         } else {
-            log_info(logger,"Fallo el handshake con CPU");
+            log_error(logger,"Fallo el handshake con CPU");
             free(socket_cpu);
         }
     }
