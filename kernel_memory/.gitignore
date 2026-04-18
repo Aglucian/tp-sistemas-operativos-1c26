@@ -17,5 +17,3 @@ obj/
 !.vscode/launch.json
 !.vscode/settings.json
 !.vscode/tasks.json
-
-.vscode/tasks.json
