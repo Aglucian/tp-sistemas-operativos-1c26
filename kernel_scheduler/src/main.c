@@ -11,7 +11,7 @@ int main(int argc, char* argv[]) {
     //config
     t_config* config;
     t_config_kernel_scheduler config_kernel_scheduler;
-    config = iniciar_config("cpu.config");
+    config = iniciar_config("kernel_scheduler.config");
     config_kernel_scheduler = cargar_configuracion(config);
 
     // Conexiones
