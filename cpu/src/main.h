@@ -3,15 +3,29 @@
 
 #include <utils/herramientas.h>
 #include <utils/socket.h>
+#include <utils/hello.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <sys/syscall.h>    
+#include <stdlib.h>
+#include <stdio.h>
+
 
 typedef struct 
 {
     char* ip_kernel_memory;
     char* puerto_kernel_memory;
+    char* ip_kernel_scheduler;
+    char* puerto_kernel_scheduler;
+    char* ip_memory_stick;
+    char* puerto_memory_stick;
     char* log_level;
 }t_config_cpu;
 
 t_config_cpu cargar_configuracion(t_config*);
-
+void* printDataAndWait();
+void* printData();
+void* conexion(char* ip, char* puerto, t_log* logger);
 
 #endif /* CPU_H_ */

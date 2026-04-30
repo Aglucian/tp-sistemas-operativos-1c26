@@ -101,7 +101,7 @@ void handshake_server(int socket_cliente, t_log* logger){
 		log_info(logger, "Handshake ERROR");
 	}
 }
-int recibir_operacion(void*){
+int recibir_operacion(int operacion){
 	return 0;
 }
 void* atender_cliente(void* parametros){
