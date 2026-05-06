@@ -4,6 +4,8 @@
 #include <utils/hello.h>
 #include <utils/herramientas.h>
 #include <utils/socket.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 typedef struct main
 {
@@ -17,5 +19,7 @@ typedef struct main
 } t_config_kernel_scheduler;
 
 t_config_kernel_scheduler cargar_configuracion(t_config*);
+void* esperarCpu(int puerto_inicial, int puerto, char* tipo_conexion, t_log* logger, pthread_t* hilo_cpu);
+char* aumentarPuertoEnValor (char* puerto, int valor)
 
 #endif

@@ -4,12 +4,12 @@ int global = 0;
 int main(int argc, char* argv[]) {\
 
     //variables
-    
+    int instancia = argc;
     // int conexion_k_memory;
     t_log* logger;
     t_config* config;
     t_config_cpu config_cpu;
-    pthread_t hilo_kernel_memory;
+    pthread_t hilo_kernel_memory, hilo_kernel_scheduler, hilo_memory_stick;
     logger = iniciar_logger("cpu.log","cpu");
     config = iniciar_config("cpu.config");
     log_info(logger,"Config creada con exito");
@@ -23,12 +23,13 @@ int main(int argc, char* argv[]) {\
 
     int pid = fork();
     if(pid == 0){ //hijo
-    	pthread_create(&hilo_kernel_memory,NULL,conexion(config_cpu.ip_kernel_memory, config_cpu.puerto_kernel_memory, logger),NULL);
+        //luego implementar para varios
+    	pthread_create(&hilo_kernel_memory,NULL,conexion(config_cpu.ip_kernel_memory, config_cpu.puerto_kernel_memory, logger,"KERNEL_MEMORY"),NULL);
     	pthread_join(hilo_kernel_memory,NULL);
-        // pthread_create(&hilo_kernel_scheduler,NULL,conexion_k_scheduler = conexion(config_cpu.ip_kernel_scheduler, config_cpu.puerto_kernel_scheduler, logger),NULL);
-    	// pthread_join(hilo_kernel_scheduler,NULL);
-        // pthread_create(&hilo_memory_stick,NULL,conexion_memory_stick = conexion(config_cpu.ip_memory_stick, config_cpu.puerto_memory_stick, logger),NULL);
-    	// pthread_join(hilo_memory_stick,NULL); //luego implementar para varios
+        pthread_create(&hilo_kernel_scheduler,NULL,conexion(config_cpu.ip_kernel_scheduler, config_cpu.puerto_kernel_scheduler, logger,"KERNEL_SCHEDULER"),NULL);
+    	pthread_join(hilo_kernel_scheduler,NULL);
+        pthread_create(&hilo_memory_stick,NULL,conexion(config_cpu.ip_memory_stick, config_cpu.puerto_memory_stick, logger,"MEMORY_STICK"),NULL);
+    	pthread_join(hilo_memory_stick,NULL); 
     } else if (pid >0) {
     	printData();
         waitpid(pid, NULL, 0);
@@ -48,9 +49,39 @@ int main(int argc, char* argv[]) {\
     return 0;
 }
 
-void* conexion(char* ip, char* puerto, t_log* logger){
-    int conexion;
+void* conexion(char* ip, char* puerto, t_log* logger, char* modulo){
+    int conexion,caso;
+    if (strcmp(modulo,"KERNEL_MEMORY") == 0){
+        log_info(logger, "Conectando con KERNEL_MEMORY");
+        caso = 1;
+    } else if (strcmp(modulo,"KERNEL_SCHEDULER") == 0){
+        log_info(logger, "Conectando con KERNEL_SCHEDULER");
+        caso = 2;
+    } else if (strcmp(modulo,"MEMORY_STICK") == 0){
+        log_info(logger, "Conectando con MEMORY_STICK");
+        caso = 3;
+    }
+    bool activa = true;
     conexion = iniciar_conexion(ip,puerto,logger);
+    while(activa){
+        switch(caso){
+            case 1:
+                // Kernel Memory
+                //Hacer algo
+                break;
+            case 2:
+                // Kernel Scheduler
+                // Hacer algo
+                break;
+            case 3:
+                // Memory Stick
+                // Hacer algo
+                break;
+        }
+        // Hacer algo
+        activa = false;
+    }
+    liberar_conexion(conexion);
     return NULL;
 }
 

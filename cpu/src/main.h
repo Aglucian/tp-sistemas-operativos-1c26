@@ -26,6 +26,6 @@ typedef struct
 t_config_cpu cargar_configuracion(t_config*);
 void* printDataAndWait();
 void* printData();
-void* conexion(char* ip, char* puerto, t_log* logger);
+void* conexion(char* ip, char* puerto, t_log* logger,char* modulo);
 
 #endif /* CPU_H_ */
