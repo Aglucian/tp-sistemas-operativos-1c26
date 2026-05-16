@@ -1,12 +1,13 @@
-#include <utils/utilidades.h>
+//#include <utils/utilidades.h>
+#include "main.h"
 
-t_config *aConfig;
+t_config *config;
 t_log *logger;
 
-int cpu_fd;
-int kernel_scheduler_fd;
-int kernel_memory_stick_fd;
-int swap_fd;
+pthread_t cpu;
+pthread_t kernel_scheduler;
+pthread_t memory_stick;
+pthread_t swap;
 
 //PUERTO_CPU = 8000
 //PUERTO_KERNEL_SCHEDULER = 8001
@@ -27,47 +28,53 @@ int main(int argc, char* argv[]) {
             return -1;
         }
 
-        //---------------------
-        cpu_fd = inicializarPuerto(config_get_string_value(aConfig, "PUERTO_CPU"));
-        if (cpu_fd){
-            log_info(logger, "El servidor esta escuchando CPU's");
-        }
-        int cpu_conexion_fd = escucharPuerto(cpu_fd);
-        if (cpu_conexion_fd){
-            log_info(logger, "El servidor se conecto con la CPU");
-        }
+        // servidor cpu
+        char* puerto_cpu = config_kernel_memory.puerto_cpu;
+        iniciar_servidor(puerto_cpu, "CPU", logger, &cpu);
+        log_info(logger, "El servidor esta escuchando CPU's en hilos");
 
-        //---------------------
+        // servidor kernel scheduler
+        char* puerto_scheduler = config_kernel_memory.puerto_kernel_scheduler;
+        iniciar_servidor(puerto_scheduler, "KERNEL_SCHEDULER", logger, &kernel_scheduler);
+        log_info(logger, "El servidor esta escuchando kernel scheduler en hilos");
+        
+        // servidor memory stick
+        char* puerto_ms = config_kernel_memory.puerto_memory_stick;
+        iniciar_servidor(puerto_ms, "KERNEL_MEMORY_STICK", logger, &memory_stick);
+        log_info(logger, "El servidor esta escuchando memory stick's en hilos");
 
-        kernel_scheduler_fd = inicializarPuerto(config_get_string_value(aConfig, "PUERTO_KERNEL_SCHEDULER"));
-        if (kernel_scheduler_fd){
-            log_info(logger, "El servidor esta escuchando kernel scheduler");
-        }
-        int kernel_scheduler_conexion_fd = escucharPuerto(kernel_scheduler_fd);
-        if (kernel_scheduler_conexion_fd){
-            log_info(logger, "El servidor se conecto con kernel scheduler");
-        }
-        //---------------------
-        kernel_memory_stick_fd = inicializarPuerto(config_get_string_value(aConfig, "PUERTO_KERNEL_MEMORY_STICK"));
-        if (kernel_memory_stick_fd){
-            log_info(logger, "El servidor esta escuchando memory stick's");
-        }
-        int kernel_memory_stick_conexion_fd = escucharPuerto(kernel_memory_stick_fd);
-        if (kernel_memory_stick_conexion_fd){
-            log_info(logger, "El servidor se conecto con memory stick");
-        }
-        //---------------------
-        swap_fd = inicializarPuerto(config_get_string_value(aConfig, "PUERTO_SWAP"));
-        if (swap_fd){
-            log_info(logger, "El servidor esta escuchando swap");
-        }
-        int swap_conexion_fd = escucharPuerto(swap_fd);
-        if (swap_conexion_fd){
-            log_info(logger, "El servidor se conecto con swap");
-        }
+        // servidor swap
+        char* puerto_swap = config_kernel_memory.puerto_swap;
+        iniciar_servidor(puerto_swap, "SWAP", logger, &swap);
+        log_info(logger, "El servidor esta escuchando swap en hilos");
 
-        config_destroy(aConfig);
-        log_destroy(logger);
+
+        pthread_join(cpu, NULL);
+        pthread_join(kernel_scheduler, NULL);
+        pthread_join(memory_stick, NULL);
+        pthread_join(swap, NULL);
+
+        terminar_programa(-1, logger, config);
         
     return 0;
 }
+
+t_config_kernel_memory cargar_configuracion_memory(t_config* config) {
+    t_config_kernel_memory config_kernel_memory;
+
+    config_kernel_memory.log_level = config_get_string_value(config, "LOG_LEVEL");
+    config_kernel_memory.allocation_strategy = config_get_string_value(config, "ALLOCATION_STRATEGY");
+    config_kernel_memory.scripts_basepath = config_get_string_value(config, "SCRIPTS_BASEPATH");
+    config_kernel_memory.ip = config_get_string_value(config, "IP");
+    config_kernel_memory.puerto_cpu = config_get_string_value(config, "PUERTO_CPU");
+    config_kernel_memory.puerto_kernel_scheduler = config_get_string_value(config, "PUERTO_KERNEL_SCHEDULER");
+    config_kernel_memory.puerto_memory_stick = config_get_string_value(config, "PUERTO_MEMORY_STICK");
+    config_kernel_memory.puerto_swap = config_get_string_value(config, "PUERTO_SWAP");
+    config_kernel_memory.segment_max_size = config_get_int_value(config, "SEGMENT_MAX_SIZE");
+    config_kernel_memory.instruction_delay = config_get_int_value(config, "INSTRUCTION_DELAY");
+    config_kernel_memory.compaction_delay = config_get_int_value(config, "COMPACTION_DELAY");
+
+    return config_memory;
+}
+
+

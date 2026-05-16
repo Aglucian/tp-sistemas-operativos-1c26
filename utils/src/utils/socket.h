@@ -22,12 +22,23 @@ typedef struct{
     t_log* logger;
 } parametros_atender;
 
+// codigos de operación
+typedef enum {
+    OBTENER_INSTRUCCIONES,
+    OBTENER_ESPACIO_LIBRE,
+    LEER_MEMORIA,
+    ESCRIBIR_MEMORIA,
+    GUARDAR_CONTEXTO,
+    OBTENER_CONTEXTO
+} op_code;
+
 int crear_servidor(char*, t_log*);
 void* esperar_cliente(void*);
 int recibir_operacion(void*);
 void handshake_server(int, t_log*);
 void* atender_cliente(void*);
 void iniciar_servidor(char*, char*, t_log*, pthread_t*);
+int recibir_operacion(int);
 
 int crear_conexion(char *, char*);
 void handshake_cliente(int, t_log*);
