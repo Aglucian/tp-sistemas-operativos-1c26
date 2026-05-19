@@ -19,7 +19,7 @@ typedef struct main
 } t_config_kernel_scheduler;
 
 t_config_kernel_scheduler cargar_configuracion(t_config*);
-void* esperarCpu(int puerto_inicial, int puerto, char* tipo_conexion, t_log* logger, pthread_t* hilo_cpu);
-char* aumentarPuertoEnValor (char* puerto, int valor)
+void* esperarCpu(char* puerto_inicial, char* puerto, char* tipo_conexion, t_log* logger, pthread_t* hilo_cpu);
+char* aumentarPuertoEnValor (char* puerto, int valor);
 
 #endif

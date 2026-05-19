@@ -43,7 +43,7 @@ int main(int argc, char* argv[]) {
     return 0;
 }
 
-void* esperarCpu(char* puerto_inicial, char* puerto, char* tipo_conexion, t_log* logger, pthread_t* hilo_cpu){
+void *esperarCpu(char* puerto_inicial, char* puerto, char* tipo_conexion, t_log* logger, pthread_t* hilo_cpu){
     pthread_t hilo_hijo_cpu;
     if (atoi(puerto_inicial) <= atoi(puerto) && atoi(puerto) <= atoi(aumentarPuertoEnValor(puerto, 10))){
         int pid = fork();
