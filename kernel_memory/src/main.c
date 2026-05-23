@@ -10,10 +10,9 @@ pthread_t kernel_scheduler;
 pthread_t memory_stick;
 pthread_t swap;
 
-//PUERTO_CPU = 8000
-//PUERTO_KERNEL_SCHEDULER = 8001
-//PUERTO_KERNEL_MEMORY_STICK = 8002
-//PUERTO_SWAP = 8003
+// Prototipos para manejar a cada cliente de multiples conexiones
+void* atender_cliente_memory_stick(void* arg);
+void* atender_cliente_cpu(void* arg);
 
 int main(int argc, char* argv[]) {
         logger = log_create("tp_requiemSO.log", "log_kernel_memory", 1, LOG_LEVEL_INFO); 

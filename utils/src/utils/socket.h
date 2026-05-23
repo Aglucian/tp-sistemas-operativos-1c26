@@ -2,10 +2,12 @@
 #define SOCKET_H_
 
 #include<stdlib.h>
+#include<stdio.h>
 #include<sys/socket.h>
 #include<unistd.h>
 #include<netdb.h>
 #include<commons/log.h>
+#include<errno.h> // Necesario para leer el código del error
 
 #include<string.h>
 #include<commons/error.h>
@@ -39,7 +41,7 @@ typedef void (*t_handler)(int cod_op, int socket, t_log* logger);
 
 int crear_servidor(char*, t_log*);
 void* esperar_cliente(void*);
-int recibir_operacion(void*);
+int recibir_operacion(int);
 void handshake_server(int, t_log*);
 void* atender_cliente(void*);
 void iniciar_servidor(char*, char*, t_log*, pthread_t*);
