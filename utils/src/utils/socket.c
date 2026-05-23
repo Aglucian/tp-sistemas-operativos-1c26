@@ -113,26 +113,26 @@ void* atender_cliente(void* parametros){
 	log_info(logger, "atender_cliente");
     
     while (1) {
-		int cod_op = recibir_operacion(*cliente);
-		log_info(logger, "cod_op: %d", cod_op);
-		switch (cod_op) {
-		/*case MENSAJE:
-			recibir_mensaje(cliente_fd);
-			break;
-		case PAQUETE:
-			lista = recibir_paquete(cliente_fd);
-			log_info(logger, "Me llegaron los siguientes valores:\n");
-			list_iterate(lista, (void*) iterator);
-			break;*/
-		case -1:
-			log_error(logger, "el cliente se desconecto. Terminando servidor");
-			free(cliente);
-			free(parametros);
-			return NULL;
-		default:
-			log_warning(logger,"Operacion desconocida. No quieras meter la pata");
-			break;
-		}
+		// int cod_op = recibir_operacion(*cliente);
+		// log_info(logger, "cod_op: %d", cod_op);
+		// switch (cod_op) {
+		// /*case MENSAJE:
+		// 	recibir_mensaje(cliente_fd);
+		// 	break;
+		// case PAQUETE:
+		// 	lista = recibir_paquete(cliente_fd);
+		// 	log_info(logger, "Me llegaron los siguientes valores:\n");
+		// 	list_iterate(lista, (void*) iterator);
+		// 	break;*/
+		// case -1:
+		// 	log_error(logger, "el cliente se desconecto. Terminando servidor");
+		// 	free(cliente);
+		// 	free(parametros);
+		// 	return NULL;
+		// //default:
+		// 	log_warning(logger,"Operacion desconocida. No quieras meter la pata");
+		// 	break;
+		// }
 	}
 
 	//return NULL;
@@ -171,8 +171,8 @@ int crear_conexion(char *ip, char* puerto)
 	if (err !=0){
         // gai_strerror te imprime exactamente por qué falló getaddrinfo
         fprintf(stderr, "Error en getaddrinfo: %s (IP: %s, Puerto: %s)\n", gai_strerror(err), ip, puerto);
-        abort(); // O return -1, dependiendo de cómo manejes los errores
-    }
+        return -1;//, dependiendo de cómo manejes los errores
+    }else{
 	// Socket cliente.
 	int socket_cliente;
 
@@ -183,21 +183,21 @@ int crear_conexion(char *ip, char* puerto)
 	if(socket_cliente == -1){
 		 error_show("No se pudo crear socket del cliente");
 		 freeaddrinfo(server_info); // Siempre liberar memoria antes de abortar
-		 abort();
-	}						
+		 return -1;//abort();
+	}	else{					
 
 	// Ahora que tenemos el socket, vamos a conectarlo
     err = connect(socket_cliente, server_info->ai_addr, server_info->ai_addrlen);
 
 	if (err == -1) {
     	error_show("No se pudo hacer connect");
-    	abort();
-	}
+    	return -1;//abort();
+	}else{
 
 	freeaddrinfo(server_info);
 
 	return socket_cliente;
-}
+	}}}}
 
 void handshake_cliente(int socket_cliente, t_log* logger){
 
@@ -226,7 +226,7 @@ void liberar_conexion(int socket_cliente)
 int iniciar_conexion(char* ip, char* puerto, t_log* logger) {
     
     int socket = crear_conexion(ip, puerto);
-	log_info(logger,"Conexion creada");
+	log_info(logger,"Conexion creada puerto:%s, ip:%s",puerto,ip);
     handshake_cliente(socket, logger);
 	liberar_conexion(socket);
 

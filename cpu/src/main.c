@@ -1,8 +1,16 @@
 #include "main.h"
 #include <utils/hello.h>
-int global = 0;
-int main(int argc, char* argv[]) {\
+int PUERTO_GLOBAL= 8000;
 
+int main(int argc, char* argv[]) {\
+    // int i =0;
+    // int puertos_libres[100];
+    // while (i<100)
+    // {   
+    //     puertos_libres[i] = 1;
+    //     i++;
+        
+    // }
     //variables
     int instancia = argc;
     // int conexion_k_memory;
@@ -19,19 +27,24 @@ int main(int argc, char* argv[]) {\
     
     //saludo
     saludar("cpu");
-
-
+    
     int pid = fork();
     if(pid == 0){ //hijo
         //luego implementar para varios
-    	pthread_create(&hilo_kernel_memory,NULL,conexion(config_cpu.ip_kernel_memory, config_cpu.puerto_kernel_memory, logger,"KERNEL_MEMORY"),NULL);
+        //Conexion Kernel Memory
+        char puerto[10];
+        snprintf(puerto, sizeof(puerto), "%d", PUERTO_GLOBAL);
+        printf("Puerto %s",puerto);
+    	pthread_create(&hilo_kernel_memory,NULL,conexion(config_cpu.ip_kernel_memory,puerto , logger,"KERNEL_MEMORY"),NULL);
     	pthread_join(hilo_kernel_memory,NULL);
+        //Conexion Kernel Scheduler
         pthread_create(&hilo_kernel_scheduler,NULL,conexion(config_cpu.ip_kernel_scheduler, config_cpu.puerto_kernel_scheduler, logger,"KERNEL_SCHEDULER"),NULL);
     	pthread_join(hilo_kernel_scheduler,NULL);
+        //Conexion Memory Stick
         pthread_create(&hilo_memory_stick,NULL,conexion(config_cpu.ip_memory_stick, config_cpu.puerto_memory_stick, logger,"MEMORY_STICK"),NULL);
     	pthread_join(hilo_memory_stick,NULL); 
     } else if (pid >0) {
-    	printData();
+    	//printData();
         waitpid(pid, NULL, 0);
     } else {
     	perror("forkeando");
@@ -49,6 +62,7 @@ int main(int argc, char* argv[]) {\
     return 0;
 }
 
+
 void* conexion(char* ip, char* puerto, t_log* logger, char* modulo){
     int conexion,caso;
     if (strcmp(modulo,"KERNEL_MEMORY") == 0){
@@ -62,10 +76,24 @@ void* conexion(char* ip, char* puerto, t_log* logger, char* modulo){
         caso = 3;
     }
     bool activa = true;
-    conexion = iniciar_conexion(ip,puerto,logger);
+
+    char puerto_siguiente[10];
+    snprintf(puerto_siguiente, sizeof(puerto_siguiente), "%d", PUERTO_GLOBAL);
+    conexion = iniciar_conexion(ip,puerto_siguiente,logger);
+    while (conexion==-1 && PUERTO_GLOBAL<8100)
+    {
+        PUERTO_GLOBAL++;
+        char puerto_siguiente[10];
+        snprintf(puerto_siguiente, sizeof(puerto_siguiente), "%d", PUERTO_GLOBAL);
+        conexion = iniciar_conexion(ip,puerto_siguiente,logger);
+        /* code */
+    }
+    
+    
     while(activa){
         switch(caso){
             case 1:
+                while(1){sleep(10);}
                 // Kernel Memory
                 //Hacer algo
                 break;
@@ -96,27 +124,4 @@ t_config_cpu cargar_configuracion (t_config* config){
     config_cpu.puerto_kernel_scheduler = config_get_string_value(config,"MEMORY_STICK_PUERTO");
     config_cpu.log_level = config_get_string_value(config,"LOG_LEVEL");
     return config_cpu;
-}
-
-void* printDataAndWait(){
-
-	printData();
-
-	sleep(100);
-
-	return EXIT_SUCCESS;
-}
-
-void* printData(){
-
-	pid_t pid, ppid, tid;
-
-	pid = getpid();
-	ppid = getppid();
-	tid = syscall(SYS_gettid);
-	global++;
-
-	printf("PPID: %d\nPID: %d\nTID: %d\nGlobal: %d\n\n", ppid, pid, tid, global);
-
-	return EXIT_SUCCESS;
 }
