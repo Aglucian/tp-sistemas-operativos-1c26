@@ -56,7 +56,9 @@ void* esperar_cliente(void* parametros)
 {
 	parametros_conexion* argumentos = (parametros_conexion*) parametros;
 	int socket_servidor = argumentos->socket_servidor;
-	char* tipo_conexion = argumentos->tipo_conexion; 
+	char* tipo_conexion = argumentos->tipo_conexion;
+	parametros->handler = argumentos->handler;
+	 
 	t_log* logger = argumentos->logger;
 	free(parametros);
 
@@ -101,44 +103,45 @@ void handshake_server(int socket_cliente, t_log* logger){
 		log_info(logger, "Handshake ERROR");
 	}
 }
-int recibir_operacion(int operacion){
-	return 0;
+int recibir_operacion(int socket_cliente){
+	int cod_op;
+
+    int bytes = recv(socket_cliente, &cod_op, sizeof(int32_t), MSG_WAITALL);
+    if (bytes > 0) {
+        return cod_op;
+    } else {
+        return -1; 
+    }
 }
 void* atender_cliente(void* parametros){
 
 	parametros_atender* argumentos = (parametros_atender*) parametros;
 	int* cliente = argumentos->socket_cliente;
 	t_log* logger = argumentos->logger;
-	//free(parametros);
+	t_handler handler = argumentos->handler;
+	
+	int socket_actual = *cliente;
+	free(parametros);
+	
 	log_info(logger, "atender_cliente");
     
     while (1) {
-		// int cod_op = recibir_operacion(*cliente);
-		// log_info(logger, "cod_op: %d", cod_op);
-		// switch (cod_op) {
-		// /*case MENSAJE:
-		// 	recibir_mensaje(cliente_fd);
-		// 	break;
-		// case PAQUETE:
-		// 	lista = recibir_paquete(cliente_fd);
-		// 	log_info(logger, "Me llegaron los siguientes valores:\n");
-		// 	list_iterate(lista, (void*) iterator);
-		// 	break;*/
-		// case -1:
-		// 	log_error(logger, "el cliente se desconecto. Terminando servidor");
-		// 	free(cliente);
-		// 	free(parametros);
-		// 	return NULL;
-		// //default:
-		// 	log_warning(logger,"Operacion desconocida. No quieras meter la pata");
-		// 	break;
-		// }
+		int cod_op = recibir_operacion(socket_actual);
+		
+		if (cod_op == -1) {
+        	log_error(logger, "Cliente desconectado");
+            close(socket_actual);
+            free(cliente);
+            return NULL;
+        }
+
+		handler(cod_op, socket_actual,logger); //se atiende en cada modulo
 	}
 
-	//return NULL;
+	return NULL;
 }
 
-void iniciar_servidor(char* puerto, char* tipo_conexion, t_log* logger, pthread_t* thread) {
+void iniciar_servidor(char* puerto, char* tipo_conexion, t_log* logger, pthread_t* thread, t_handler handler) {
     
     int socket = crear_servidor(puerto, logger);
     log_info(logger, "Servidor %s listo para recibir conexiones", tipo_conexion);
@@ -147,6 +150,7 @@ void iniciar_servidor(char* puerto, char* tipo_conexion, t_log* logger, pthread_
     parametros->socket_servidor = socket;
     parametros->tipo_conexion = tipo_conexion;
     parametros->logger = logger;
+	parametros->handler = handler;
 
     pthread_create(thread, NULL, (void*) esperar_cliente, (void*) parametros);
 }
