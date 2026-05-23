@@ -24,6 +24,8 @@ int main(int argc, char* argv[]) {
     if (conexion != -1) {
         log_info(logger, "¡Conexion exitosa en el puerto %s!", config_swap.puerto_kernel_memory);
         saludar("swap");
+        handshake_cliente(conexion, logger);
+	    liberar_conexion(conexion);
         return 0; // Devolvemos el socket válido
     }else{
     log_warning(logger, "Fallo conexion en puerto %s. Probando el siguiente...", config_swap.puerto_kernel_memory);
