@@ -2,10 +2,12 @@
 #define SOCKET_H_
 
 #include<stdlib.h>
+#include<stdio.h>
 #include<sys/socket.h>
 #include<unistd.h>
 #include<netdb.h>
 #include<commons/log.h>
+#include<errno.h> // Necesario para leer el código del error
 
 #include<string.h>
 #include<commons/error.h>

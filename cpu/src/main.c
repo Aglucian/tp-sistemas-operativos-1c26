@@ -3,14 +3,6 @@
 int PUERTO_GLOBAL= 8000;
 
 int main(int argc, char* argv[]) {\
-    // int i =0;
-    // int puertos_libres[100];
-    // while (i<100)
-    // {   
-    //     puertos_libres[i] = 1;
-    //     i++;
-        
-    // }
     //variables
     int instancia = argc;
     // int conexion_k_memory;
@@ -35,13 +27,13 @@ int main(int argc, char* argv[]) {\
         char puerto[10];
         snprintf(puerto, sizeof(puerto), "%d", PUERTO_GLOBAL);
         printf("Puerto %s",puerto);
-    	pthread_create(&hilo_kernel_memory,NULL,conexion(config_cpu.ip_kernel_memory,puerto , logger,"KERNEL_MEMORY"),NULL);
+    	pthread_create(&hilo_kernel_memory,NULL,conexion(config_cpu.ip_kernel_memory,config_cpu.puerto_kernel_memory ,config_cpu.puerto_fin_kernel_memory, logger,"KERNEL_MEMORY"),NULL);
     	pthread_join(hilo_kernel_memory,NULL);
         //Conexion Kernel Scheduler
-        pthread_create(&hilo_kernel_scheduler,NULL,conexion(config_cpu.ip_kernel_scheduler, config_cpu.puerto_kernel_scheduler, logger,"KERNEL_SCHEDULER"),NULL);
+        pthread_create(&hilo_kernel_scheduler,NULL,conexion(config_cpu.ip_kernel_scheduler, config_cpu.puerto_kernel_scheduler,config_cpu.puerto_fin_kernel_scheduler, logger,"KERNEL_SCHEDULER"),NULL);
     	pthread_join(hilo_kernel_scheduler,NULL);
         //Conexion Memory Stick
-        pthread_create(&hilo_memory_stick,NULL,conexion(config_cpu.ip_memory_stick, config_cpu.puerto_memory_stick, logger,"MEMORY_STICK"),NULL);
+        pthread_create(&hilo_memory_stick,NULL,conexion(config_cpu.ip_memory_stick, config_cpu.puerto_memory_stick,config_cpu.puerto_fin_memory_stick, logger,"MEMORY_STICK"),NULL);
     	pthread_join(hilo_memory_stick,NULL); 
     } else if (pid >0) {
     	//printData();
@@ -51,10 +43,6 @@ int main(int argc, char* argv[]) {\
     }
     
     //logs
-    //config
-    //conexion kernel memory
-    //conexion_k_memory = iniciar_conexion(config_cpu.ip_kernel_memory,config_cpu.puerto_kernel_memory,logger);
-    // terminar_programa(conexion_k_memory,logger,config);
     log_info(logger,"Conexion Terminada");
     //liberar_conexion(conexion_k_memory);
     log_info(logger,"Conexion liberada");
@@ -63,7 +51,7 @@ int main(int argc, char* argv[]) {\
 }
 
 
-void* conexion(char* ip, char* puerto, t_log* logger, char* modulo){
+void* conexion(char* ip, char* puerto,char*puerto_fin, t_log* logger, char* modulo){
     int conexion,caso;
     if (strcmp(modulo,"KERNEL_MEMORY") == 0){
         log_info(logger, "Conectando con KERNEL_MEMORY");
@@ -85,9 +73,24 @@ void* conexion(char* ip, char* puerto, t_log* logger, char* modulo){
         PUERTO_GLOBAL++;
         char puerto_siguiente[10];
         snprintf(puerto_siguiente, sizeof(puerto_siguiente), "%d", PUERTO_GLOBAL);
-        conexion = iniciar_conexion(ip,puerto_siguiente,logger);
-        /* code */
+        conexion = iniciar_conexion_cpu(ip,puerto_siguiente,puerto_fin,logger);
+        
     }
+
+int iniciar_conexion_cpu(char* ip, char* puerto,char* puerto_fin, t_log* logger) {
+    
+        int socket = crear_conexion(ip, puerto,logger);
+        if(socket == -1){
+            log_warning(logger,"No se pudo establecer la conexión. Abortando handshake.");
+            
+            return;
+        }
+        log_info(logger,"Conexion creada puerto:%s, ip:%s",puerto,ip);
+        handshake_cliente(socket, logger);
+        liberar_conexion(socket);
+
+    	return socket;
+}
     
     
     while(activa){
@@ -118,10 +121,13 @@ t_config_cpu cargar_configuracion (t_config* config){
 
     config_cpu.ip_kernel_memory = config_get_string_value(config,"KERNEL_MEMORY_IP");
     config_cpu.puerto_kernel_memory = config_get_string_value(config,"KERNEL_MEMORY_PUERTO");
+    config_cpu.puerto_fin_kernel_memory = config_get_string_value(config,"KERNEL_MEMORY_PUERTO_FIN");
     config_cpu.ip_kernel_scheduler = config_get_string_value(config,"KERNEL_SCHEDULER_IP");
     config_cpu.puerto_kernel_scheduler = config_get_string_value(config,"KERNEL_SCHEDULER_PUERTO");
+    config_cpu.puerto_fin_kernel_memory = config_get_string_value(config,"KERNEL_MEMORY_PUERTO_FIN");
     config_cpu.ip_kernel_scheduler = config_get_string_value(config,"MEMORY_STICK_IP");
     config_cpu.puerto_kernel_scheduler = config_get_string_value(config,"MEMORY_STICK_PUERTO");
+    config_cpu.puerto_fin_kernel_memory = config_get_string_value(config,"KERNEL_MEMORY_PUERTO_FIN");
     config_cpu.log_level = config_get_string_value(config,"LOG_LEVEL");
     return config_cpu;
 }

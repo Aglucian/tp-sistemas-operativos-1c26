@@ -154,50 +154,40 @@ void iniciar_servidor(char* puerto, char* tipo_conexion, t_log* logger, pthread_
 
 //--------------------CLIENTE-----------------------
 
-int crear_conexion(char *ip, char* puerto)
-{
-	int err;
-	
-	struct addrinfo hints;
-	struct addrinfo *server_info;
+// Retorna el socket conectado, o -1 si hubo un error (ej: puerto sin escuchar)
+int crear_conexion(char* ip, char* puerto, t_log* logger) {
+    struct addrinfo hints;
+    struct addrinfo *server_info;
 
-	memset(&hints, 0, sizeof(hints));
-	hints.ai_family = AF_INET;
-	hints.ai_socktype = SOCK_STREAM;
-	hints.ai_flags = AI_PASSIVE;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
 
-	err = getaddrinfo(ip, puerto, &hints, &server_info);
+    getaddrinfo(ip, puerto, &hints, &server_info);
 
-	if (err !=0){
-        // gai_strerror te imprime exactamente por qué falló getaddrinfo
-        fprintf(stderr, "Error en getaddrinfo: %s (IP: %s, Puerto: %s)\n", gai_strerror(err), ip, puerto);
-        return -1;//, dependiendo de cómo manejes los errores
-    }else{
-	// Socket cliente.
-	int socket_cliente;
+    int socket_cliente = socket(server_info->ai_family,
+                                server_info->ai_socktype,
+                                server_info->ai_protocol);
 
-	socket_cliente = socket(server_info->ai_family,
-                            server_info->ai_socktype,
-                            server_info->ai_protocol);
+    // Intentamos conectar
+    int result = connect(socket_cliente, server_info->ai_addr, server_info->ai_addrlen);
+    
+    freeaddrinfo(server_info); // Ya no lo necesitamos
 
-	if(socket_cliente == -1){
-		 error_show("No se pudo crear socket del cliente");
-		 freeaddrinfo(server_info); // Siempre liberar memoria antes de abortar
-		 return -1;//abort();
-	}	else{					
+    if (result == -1) {
+        // Falló la conexión. Verificamos si fue porque el puerto estaba "cerrado"
+        if (errno == ECONNREFUSED) {
+            log_error(logger, "El puerto %s está cerrado. No hay servidor escuchando.", puerto);
+        } else {
+            log_error(logger, "Error de conexión genérico: %s", strerror(errno));
+        }
+        
+        close(socket_cliente);
+        return -1; // Retornamos -1 para avisarle a la otra función que falló
+    }
 
-	// Ahora que tenemos el socket, vamos a conectarlo
-    err = connect(socket_cliente, server_info->ai_addr, server_info->ai_addrlen);
-
-	if (err == -1) {
-    	error_show("No se pudo hacer connect");
-    	return -1;//abort();
-	}else{
-
-	freeaddrinfo(server_info);
-
-	return socket_cliente;
-	}}}}
+    return socket_cliente; // Éxito: retornamos el File Descriptor del socket
+}
 
 void handshake_cliente(int socket_cliente, t_log* logger){
 
@@ -225,7 +215,10 @@ void liberar_conexion(int socket_cliente)
 
 int iniciar_conexion(char* ip, char* puerto, t_log* logger) {
     
-    int socket = crear_conexion(ip, puerto);
+    int socket = crear_conexion(ip, puerto,logger);
+	if(socket == -1){
+		log_warning(logger,"No se pudo establecer la conexión. Abortando handshake.");
+	}
 	log_info(logger,"Conexion creada puerto:%s, ip:%s",puerto,ip);
     handshake_cliente(socket, logger);
 	liberar_conexion(socket);
