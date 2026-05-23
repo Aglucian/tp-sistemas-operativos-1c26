@@ -28,7 +28,7 @@ int main(int argc, char* argv[]) {
 	    liberar_conexion(conexion);
         return 0; // Devolvemos el socket válido
     }else{
-    log_warning(logger, "Fallo conexion en puerto %s. Probando el siguiente...", config_swap.puerto_kernel_memory);
+    log_warning(logger, "Fallo conexion en puerto %s.", config_swap.puerto_kernel_memory);
     return -1; // Retornamos -1 si probó el puerto y no funcionó
     }
 }
