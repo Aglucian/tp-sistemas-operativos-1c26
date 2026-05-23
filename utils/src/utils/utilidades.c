@@ -30,6 +30,5 @@ int inicializarPuerto(char *puerto){
 
 int escucharPuerto(int puerto){
     int fd_conexion = accept(puerto, NULL, NULL);
-
     return fd_conexion;
 }
