@@ -1,121 +1,123 @@
 #include "main.h"
-#include <utils/hello.h>
-int PUERTO_GLOBAL= 8000;
 
-int main(int argc, char* argv[]) {\
+int main(int argc, char* argv[]) {
     //variables
     int instancia = argc;
     // int conexion_k_memory;
     t_log* logger;
     t_config* config;
     t_config_cpu config_cpu;
-    pthread_t hilo_kernel_memory, hilo_kernel_scheduler, hilo_memory_stick;
+
+    //Inicializacion
     logger = iniciar_logger("cpu.log","cpu");
     config = iniciar_config("cpu.config");
     log_info(logger,"Config creada con exito");
     log_info(logger,"Config cargada con exito");
+
     config_cpu = cargar_configuracion(config);
     log_info(logger,"Conexion creada");
     
+    // Empaquetamos los argumentos para pasárselos a los hilos
+    t_args_hilo* args = malloc(sizeof(t_args_hilo));
+    args->config = &config_cpu;
+    args->logger = logger;
+
+    // 2. Declaramos los identificadores de los hilos
+    pthread_t hilo_kernel_memory; 
+    pthread_t hilo_kernel_scheduler; 
+    pthread_t hilo_memory_stick;
+
+    log_info(logger, "Iniciando hilos de conexión...");
+
+    // 3. Creamos los hilos (arrancan a ejecutarse en paralelo de inmediato)
+    pthread_create(&hilo_memory_stick, NULL, rutina_memory_stick, (void*)args);
+    pthread_create(&hilo_kernel_scheduler, NULL, rutina_kernel_scheduler, (void*)args);
+    pthread_create(&hilo_kernel_memory, NULL, rutina_kernel_memory, (void*)args);
+
+
     //saludo
     saludar("cpu");
     
-    int pid = fork();
-    if(pid == 0){ //hijo
-        //luego implementar para varios
-        //Conexion Kernel Memory
-        char puerto[10];
-        snprintf(puerto, sizeof(puerto), "%d", PUERTO_GLOBAL);
-        printf("Puerto %s",puerto);
-    	pthread_create(&hilo_kernel_memory,NULL,conexion(config_cpu.ip_kernel_memory,config_cpu.puerto_kernel_memory ,config_cpu.puerto_fin_kernel_memory, logger,"KERNEL_MEMORY"),NULL);
-    	pthread_join(hilo_kernel_memory,NULL);
-        //Conexion Kernel Scheduler
-        pthread_create(&hilo_kernel_scheduler,NULL,conexion(config_cpu.ip_kernel_scheduler, config_cpu.puerto_kernel_scheduler,config_cpu.puerto_fin_kernel_scheduler, logger,"KERNEL_SCHEDULER"),NULL);
-    	pthread_join(hilo_kernel_scheduler,NULL);
-        //Conexion Memory Stick
-        pthread_create(&hilo_memory_stick,NULL,conexion(config_cpu.ip_memory_stick, config_cpu.puerto_memory_stick,config_cpu.puerto_fin_memory_stick, logger,"MEMORY_STICK"),NULL);
-    	pthread_join(hilo_memory_stick,NULL); 
-    } else if (pid >0) {
-    	//printData();
-        waitpid(pid, NULL, 0);
-    } else {
-    	perror("forkeando");
-    }
-    
-    //logs
-    log_info(logger,"Conexion Terminada");
-    //liberar_conexion(conexion_k_memory);
-    log_info(logger,"Conexion liberada");
+    // 4. Esperamos a que los hilos terminen (espero :) )
+    // pthread_join bloquea el main() para que el programa no se cierre instantáneamente.
+    pthread_join(hilo_memory_stick, NULL);
+    pthread_join(hilo_kernel_memory, NULL);
+    pthread_join(hilo_kernel_scheduler, NULL);
+
+    log_info(logger, "Hilos finalizados. Cerrando programa.");
+
+    free(args);
+    config_destroy(config);
+    log_destroy(logger);
     
     return 0;
 }
 
+/*-------------Rutinas de conexion por modulo-------------*/
+void* rutina_kernel_memory(void*arg){
+    //Desempaquetado de argumentos
+    t_args_hilo* args= (t_args_hilo*)arg;
+    log_info(args->logger,"[HILO KERNEL MEMORY] Intentando conexion ...");
+    int conexion_k_memory = conectar_rango_puertos(
+        args->config->ip_kernel_memory, 
+        args->config->puerto_kernel_memory, 
+        args->config->puerto_fin_kernel_memory, 
+        args->logger);
 
-void* conexion(char* ip, char* puerto,char*puerto_fin, t_log* logger, char* modulo){
-    int conexion,caso;
-    if (strcmp(modulo,"KERNEL_MEMORY") == 0){
-        log_info(logger, "Conectando con KERNEL_MEMORY");
-        caso = 1;
-    } else if (strcmp(modulo,"KERNEL_SCHEDULER") == 0){
-        log_info(logger, "Conectando con KERNEL_SCHEDULER");
-        caso = 2;
-    } else if (strcmp(modulo,"MEMORY_STICK") == 0){
-        log_info(logger, "Conectando con MEMORY_STICK");
-        caso = 3;
-    }
-    bool activa = true;
-
-    char puerto_siguiente[10];
-    snprintf(puerto_siguiente, sizeof(puerto_siguiente), "%d", PUERTO_GLOBAL);
-    conexion = iniciar_conexion(ip,puerto_siguiente,logger);
-    while (conexion==-1 && PUERTO_GLOBAL<8100)
-    {
-        PUERTO_GLOBAL++;
-        char puerto_siguiente[10];
-        snprintf(puerto_siguiente, sizeof(puerto_siguiente), "%d", PUERTO_GLOBAL);
-        conexion = iniciar_conexion_cpu(ip,puerto_siguiente,puerto_fin,logger);
-        
+    //Check de validez de la conexion    
+    if (conexion_k_memory != -1) {
+        // Lógica de recibir/enviar cosas a memoria en un bucle while(1)
+        // ...
+        liberar_conexion(conexion_k_memory);
     }
 
-int iniciar_conexion_cpu(char* ip, char* puerto,char* puerto_fin, t_log* logger) {
-    
-        int socket = crear_conexion(ip, puerto,logger);
-        if(socket == -1){
-            log_warning(logger,"No se pudo establecer la conexión. Abortando handshake.");
-            
-            return;
-        }
-        log_info(logger,"Conexion creada puerto:%s, ip:%s",puerto,ip);
-        handshake_cliente(socket, logger);
-        liberar_conexion(socket);
-
-    	return socket;
+    return NULL; // El hilo termina al retornar
 }
-    
-    
-    while(activa){
-        switch(caso){
-            case 1:
-                while(1){sleep(10);}
-                // Kernel Memory
-                //Hacer algo
-                break;
-            case 2:
-                // Kernel Scheduler
-                // Hacer algo
-                break;
-            case 3:
-                // Memory Stick
-                // Hacer algo
-                break;
-        }
-        // Hacer algo
-        activa = false;
-    }
-    liberar_conexion(conexion);
-    return NULL;
-}
+void* rutina_kernel_scheduler(void*arg){
+    //Desempaquetado de argumentos
+    t_args_hilo* args= (t_args_hilo*)arg;
+    log_info(args->logger,"[HILO KERNEL SCHEDULER] Intentando conexion ...");
+    int conexion_k_scheduler = conectar_rango_puertos(
+        args->config->ip_kernel_scheduler, 
+        args->config->puerto_kernel_scheduler, 
+        args->config->puerto_fin_kernel_scheduler, 
+        args->logger);
 
+    //Check de validez de la conexion    
+    if (conexion_k_scheduler != -1) {
+        // Lógica de recibir/enviar cosas a memoria en un bucle while(1)
+        // ...
+        liberar_conexion(conexion_k_scheduler);
+    }
+
+    return NULL; // El hilo termina al retornar
+}
+void* rutina_memory_stick(void*arg){
+    //Desempaquetado de argumentos
+    t_args_hilo* args= (t_args_hilo*)arg;
+    log_info(args->logger,"[HILO MEMORY STICK] Intentando conexion ...");
+    int conexion_memory_stick = conectar_rango_puertos(
+        args->config->ip_memory_stick, 
+        args->config->puerto_memory_stick, 
+        args->config->puerto_fin_memory_stick, 
+        args->logger);
+
+    //Check de validez de la conexion    
+    if (conexion_memory_stick != -1) {
+        // Lógica de recibir/enviar cosas a memoria en un bucle while(1)
+        // ...
+        liberar_conexion(conexion_memory_stick);
+    }
+
+    return NULL; // El hilo termina al retornar
+}
+/*-------------Rutinas de conexion por modulo-------------*/
+
+
+
+
+
+/*----------Configuracion para CPU----------*/
 t_config_cpu cargar_configuracion (t_config* config){
     t_config_cpu config_cpu;
 
@@ -131,3 +133,4 @@ t_config_cpu cargar_configuracion (t_config* config){
     config_cpu.log_level = config_get_string_value(config,"LOG_LEVEL");
     return config_cpu;
 }
+/*----------Configuracion para CPU----------*/
