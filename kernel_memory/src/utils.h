@@ -20,4 +20,6 @@ typedef struct
 } t_config_kernel_memory;
 
 t_config_kernel_memory cargar_configuracion_memory(t_config* config);
+void atender_peticion_cpu(int cod_op, int socket_actual, t_log* logger);
+void atender_peticion_kernel_scheduler(int cod_op, int socket_actual, t_log* logger);
 
