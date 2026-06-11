@@ -2,7 +2,6 @@
 #define KERNEL_MEMORY_H_
 
 #include <utils/herramientas.h>
-#include <utils/socket.h>
 
 typedef struct 
 {
@@ -19,7 +18,13 @@ typedef struct
     char* puerto_swap;
 } t_config_kernel_memory;
 
+
 t_config_kernel_memory cargar_configuracion_memory(t_config* config);
+t_config_kernel_memory config_kernel_memory;
+t_config * aConfig;
+t_log *logger;
+
 void atender_peticion_cpu(int cod_op, int socket_actual, t_log* logger);
 void atender_peticion_kernel_scheduler(int cod_op, int socket_actual, t_log* logger);
 
+#endif
