@@ -21,6 +21,7 @@ int tamano_memoria = atoi(argv[2]);
 pthread_mutex_t mutex_memoria;
 
 int conexion_kernel_memory;
+pthread_t hilo_kernel_memory;
 
 // log
 logger = iniciar_logger("memory_stick.log", "MEMORY_STICK");
@@ -46,7 +47,21 @@ log_info(logger, "Conexión creada con Kernel Memory");
         exit(EXIT_FAILURE);
     }
 handshake_cliente(conexion_kernel_memory, logger);
+int32_t tamano_memory_stick = tamano_memoria;
+send(conexion_kernel_memory, &tamano_memory_stick, sizeof(int32_t), 0);
 log_info(logger, "## Conectado a Kernel Memory");
+log_info(logger, "Tamanio informado a Kernel Memory: %d bytes", tamano_memoria);
+
+t_hilo_kernel_memory_args* args_kernel_memory = malloc(sizeof(t_hilo_kernel_memory_args));
+validar_recurso(args_kernel_memory, "Argumentos Kernel Memory", "malloc");
+args_kernel_memory->socket_kernel_memory = conexion_kernel_memory;
+args_kernel_memory->logger = logger;
+args_kernel_memory->memoria_principal = memoria_principal;
+args_kernel_memory->config = &config_memory_stick;
+args_kernel_memory->tamano_memoria = tamano_memoria;
+args_kernel_memory->mutex_memoria = &mutex_memoria;
+pthread_create(&hilo_kernel_memory, NULL, (void*) atender_kernel_memory, (void*)args_kernel_memory);
+pthread_detach(hilo_kernel_memory);
 
 // escuchar conexiones de CPUs -- rol servidor
 char* puerto_escucha = config_memory_stick.puerto_escucha;
@@ -60,8 +75,9 @@ while (1) {
     if (*socket_cpu != -1) {
         log_info(logger, "Nueva CPU conectada");
         
-        int id_cpu = 0; //todavia no recibimos el id
-        handshake_server(*socket_cpu, logger); 
+        handshake_server(*socket_cpu, logger);
+        int id_cpu;
+        recv(*socket_cpu, &id_cpu, sizeof(int), MSG_WAITALL);
         log_info(logger, "## CPU %d Conectada", id_cpu);
         
         if(id_cpu != -1){
@@ -92,6 +108,5 @@ while (1) {
     terminar_programa(conexion_kernel_memory, logger, config);
     log_info(logger,"Conexion terminada con Kernel Memory");
     return 0;
-
 
 }
