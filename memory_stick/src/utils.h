@@ -3,6 +3,7 @@
 
 #include <utils/herramientas.h>
 #include <utils/socket.h>
+#include <stdint.h>
 
 //estructura para config
 typedef struct{
@@ -20,6 +21,8 @@ typedef struct {
     t_log* logger;
     void* memoria_principal; // puntero a malloc()
     t_config_memory_stick* config;
+    int tamano_memoria;
+    pthread_mutex_t* mutex_memoria;
 }t_hilo_cpu_args;
 
 t_config_memory_stick cargar_configuracion (t_config* config);
