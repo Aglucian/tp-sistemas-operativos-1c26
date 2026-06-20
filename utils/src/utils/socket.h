@@ -1,32 +1,29 @@
 #ifndef SOCKET_H_
 #define SOCKET_H_
 
-#include<stdlib.h>
-#include<stdio.h>
-#include<sys/socket.h>
-#include<unistd.h>
-#include<netdb.h>
-#include<commons/log.h>
-#include<errno.h> // Necesario para leer el código del error
+// =============================================================================
+//  Wrapper de retrocompatibilidad — incluye la biblioteca unificada nueva
+// =============================================================================
+#include <utils/comunicacion_utils.h>
 
-#include<string.h>
-#include<commons/error.h>
-#include <pthread.h>
+// =============================================================================
+//  Tipos legacy (mantenidos para no romper modulos viejos)
+// =============================================================================
 
-typedef struct{
-    int socket_servidor;
-    char* tipo_conexion;
-    t_log* logger;
-    t_handler handler;
+typedef struct {
+    int     socket_servidor;
+    char*   tipo_conexion;
+    t_log*  logger;
+    void    (*handler)(int cod_op, int socket, t_log* logger);  // deprecado
 } parametros_conexion;
 
-typedef struct{
-    int* socket_cliente;
-    t_log* logger;
-    t_handler handler;
+typedef struct {
+    int*    socket_cliente;
+    t_log*  logger;
+    void    (*handler)(int cod_op, int socket, t_log* logger);  // deprecado
 } parametros_atender;
 
-// codigos de operación
+// Deprecado — los modulos deben migrar a usar los opcodes del protocolo nuevo
 typedef enum {
     OBTENER_INSTRUCCIONES,
     OBTENER_ESPACIO_LIBRE,
@@ -37,19 +34,25 @@ typedef enum {
     CREAR_PROCESO
 } op_code;
 
-typedef void (*t_handler)(int cod_op, int socket, t_log* logger);
+typedef void (*t_handler)(int cod_op, int socket, t_log* logger);  // deprecado
 
-int crear_servidor(char*, t_log*);
-void* esperar_cliente(void*);
-int recibir_operacion(int);
-void handshake_server(int, t_log*);
-void* atender_cliente(void*);
-void iniciar_servidor(char*, char*, t_log*, pthread_t*);
-int recibir_operacion(int);
+// =============================================================================
+//  Funciones legacy (wrappers que delegan a comunicacion_utils o mantienen
+//  el protocolo viejo por retrocompatibilidad)
+// =============================================================================
 
-int crear_conexion(char *, char*);
-void handshake_cliente(int, t_log*);
-void liberar_conexion(int);
-int iniciar_conexion(char*, char*, t_log*);
+// --- Redirigen a comunicacion_utils ---
+int  crear_servidor(char* puerto, t_log* logger);
+int  crear_conexion(char* ip, char* puerto, t_log* logger);
+void liberar_conexion(int socket_cliente);
+
+// --- Mantienen protocolo viejo (handshake con numero magico 99) ---
+void handshake_server(int socket_cliente, t_log* logger);
+void handshake_cliente(int socket_cliente, t_log* logger);
+int  recibir_operacion(int socket_cliente);
+void* atender_cliente(void* parametros);
+void* esperar_cliente(void* parametros);
+void iniciar_servidor(char* puerto, char* tipo_conexion, t_log* logger, pthread_t* thread, t_handler handler);
+int  iniciar_conexion(char* ip, char* puerto, t_log* logger);
 
 #endif /* SOCKET_H_ */
