@@ -1,7 +1,7 @@
 #ifndef OPERACIONES_MEMORIA_H_
 #define OPERACIONES_MEMORIA_H_
 
-#include "utilidades.h"
+#include "utils/utilidades.h"
 
 extern t_log* logger;
 extern t_config* aConfig;

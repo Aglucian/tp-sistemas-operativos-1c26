@@ -13,6 +13,8 @@
 #include<commons/error.h>
 #include <pthread.h>
 
+typedef void (*t_handler)(int cod_op, int socket, t_log* logger);
+
 typedef struct{
     int socket_servidor;
     char* tipo_conexion;
@@ -37,17 +39,15 @@ typedef enum {
     CREAR_PROCESO
 } op_code;
 
-typedef void (*t_handler)(int cod_op, int socket, t_log* logger);
-
 int crear_servidor(char*, t_log*);
 void* esperar_cliente(void*);
 int recibir_operacion(int);
 void handshake_server(int, t_log*);
 void* atender_cliente(void*);
-void iniciar_servidor(char*, char*, t_log*, pthread_t*);
+void iniciar_servidor(char*, char*, t_log*, pthread_t*, t_handler handler);
 int recibir_operacion(int);
 
-int crear_conexion(char *, char*);
+int crear_conexion(char *, char*, t_log*);
 void handshake_cliente(int, t_log*);
 void liberar_conexion(int);
 int iniciar_conexion(char*, char*, t_log*);
