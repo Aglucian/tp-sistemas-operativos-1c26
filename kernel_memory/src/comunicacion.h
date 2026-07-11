@@ -17,8 +17,13 @@ typedef enum {
     PEDIDO_ESCRITURA = 4,
 } op_code;
 
+// Prototipos para manejar a cada cliente de MULTIPLES conexiones
 void* atender_cliente_cpu(void* arg);
 void* atender_hilo_swap(void* arg);
 void* atender_hilo_kernel_scheduler(void* arg);
 void* atender_cliente_memory_stick(void* arg);
+
+// Ver si me sirve para más adelante
+void atender_peticion_cpu(int cod_op, int socket_actual, t_log* logger);
+void atender_peticion_kernel_scheduler(int cod_op, int socket_actual, t_log* logger);
 #endif

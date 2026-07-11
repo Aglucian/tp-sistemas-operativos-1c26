@@ -24,7 +24,4 @@ t_config_kernel_memory config_kernel_memory;
 t_config * aConfig;
 t_log *logger;
 
-void atender_peticion_cpu(int cod_op, int socket_actual, t_log* logger);
-void atender_peticion_kernel_scheduler(int cod_op, int socket_actual, t_log* logger);
-
 #endif
