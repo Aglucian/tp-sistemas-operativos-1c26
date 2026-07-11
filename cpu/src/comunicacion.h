@@ -168,7 +168,7 @@ int cpu_syscall_mem_free(int socket_ks, uint32_t pid, uint32_t segment_id);
 int cpu_syscall_sleep(int socket_ks, uint32_t pid, uint32_t tiempo_ms);
 int cpu_syscall_stdout(int socket_ks, uint32_t pid, uint32_t dir_logica, uint32_t tamanio);
 int cpu_syscall_stdin(int socket_ks, uint32_t pid, uint32_t dir_logica, uint32_t tamanio);
-int cpu_syscall_init_proc(int socket_ks, uint32_t pid_hijo, uint32_t prioridad, const char* path);
+int cpu_syscall_init_proc(int socket_ks, uint32_t pid_caller, uint32_t pid_hijo, uint32_t prioridad, const char* path);
 int cpu_syscall_exit(int socket_ks, uint32_t pid);
 
 // ============================================================================

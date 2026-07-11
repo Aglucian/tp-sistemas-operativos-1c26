@@ -490,7 +490,7 @@ int cpu_syscall_stdin(int socket_ks, uint32_t pid, uint32_t dir_logica, uint32_t
     return r;
 }
 
-int cpu_syscall_init_proc(int socket_ks, uint32_t pid_hijo, uint32_t prioridad, const char* path)
+int cpu_syscall_init_proc(int socket_ks, uint32_t pid_caller, uint32_t pid_hijo, uint32_t prioridad, const char* path)
 {
     uint32_t path_len = strlen(path) + 1;
     uint32_t size = sizeof(uint32_t) * 3 + path_len;
@@ -502,7 +502,7 @@ int cpu_syscall_init_proc(int socket_ks, uint32_t pid_hijo, uint32_t prioridad, 
     memcpy((char*)buffer + offset, &path_len, sizeof(uint32_t)); offset += sizeof(uint32_t);
     memcpy((char*)buffer + offset, path, path_len);
 
-    int r = _enviar_syscall_generica(socket_ks, pid_hijo, "SYSCALL", OPCODE_SYSCALL_INIT_PROC, buffer, size);
+    int r = _enviar_syscall_generica(socket_ks, pid_caller, "SYSCALL", OPCODE_SYSCALL_INIT_PROC, buffer, size);
     free(buffer);
     return r;
 }
@@ -613,6 +613,9 @@ int cpu_guardar_contexto(int socket_km, uint32_t pid, t_contexto_cpu* contexto)
 
 int cpu_ms_leer(int socket_ms, uint32_t dir_fisica, uint32_t tamanio, void** datos, uint32_t* tamanio_leido)
 {
+    *datos         = NULL;
+    *tamanio_leido = 0;
+
     t_ms_leer solicitud;
     solicitud.direccion_fisica = dir_fisica;
     solicitud.tamanio          = tamanio;
@@ -697,14 +700,28 @@ int cpu_procesar_nuevo_ms(int socket_km, t_list** lista_ms, char* cpu_id, t_log*
         return 0;
     }
 
+    if (size < sizeof(uint32_t) * 2) {
+        log_error(logger, "NEW_MS_INFO: payload demasiado chico (%u bytes)", size);
+        free(payload);
+        return -1;
+    }
+
     uint32_t ip_len;
     uint32_t puerto;
     memcpy(&ip_len, payload, sizeof(uint32_t));
     memcpy(&puerto, (char*)payload + sizeof(uint32_t), sizeof(uint32_t));
 
+    if (ip_len == 0 || ip_len >= 64 ||
+        (sizeof(uint32_t) * 2 + ip_len) > size) {
+        log_error(logger, "NEW_MS_INFO: ip_len inválido (%u, size=%u)", ip_len, size);
+        free(payload);
+        return -1;
+    }
+
     char ip[64];
     memset(ip, 0, sizeof(ip));
     memcpy(ip, (char*)payload + sizeof(uint32_t) * 2, ip_len);
+    ip[ip_len] = '\0';
     free(payload);
 
     char puerto_str[10];
