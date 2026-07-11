@@ -2,6 +2,7 @@
 #define CPU_H_
 
 #include "comunicacion.h"
+#include "instrucciones.h"
 #include <utils/herramientas.h>
 #include <utils/socket.h>
 #include <utils/hello.h>
