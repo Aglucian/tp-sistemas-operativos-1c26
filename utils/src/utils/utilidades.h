@@ -15,6 +15,7 @@
 #include <sys/socket.h>
 #include <netdb.h>
 #include <unistd.h>
+#include <utils/comunicacion_utils.h>
 
 int inicializarPuerto(char* puerto);
 int escucharPuerto(int puerto);

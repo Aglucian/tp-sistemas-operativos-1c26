@@ -6,6 +6,7 @@
 #include <string.h>
 #include <commons/log.h>
 #include <commons/collections/list.h>
+#include <utils/comunicacion_utils.h>
 
 extern t_log* logger;
 
@@ -13,12 +14,7 @@ extern t_log* logger;
 // Protocolo de comunicación — CPU (cliente)
 // ============================================================================
 
-// ----- Header (8 bytes) -----
-
-typedef struct {
-    uint32_t opcode;
-    uint32_t payload_size;
-} __attribute__((packed)) t_header;
+// t_header viene de <utils/comunicacion_utils.h>
 
 // ----- Opcodes: Handshake (0x0001 – 0x00FF) -----
 
@@ -131,14 +127,9 @@ typedef struct {
 } t_ms_conexion;
 
 // ============================================================================
-// Bajo nivel — envío / recepción
+// Bajo nivel — envío / recepción (vienen de <utils/comunicacion_utils.h>)
+//   enviar_mensaje, recibir_mensaje, enviar_todo, recibir_todo
 // ============================================================================
-
-int enviar_mensaje(int socket, uint32_t opcode, void* payload, uint32_t payload_size);
-int recibir_mensaje(int socket, uint32_t* opcode, void** payload, uint32_t* payload_size);
-
-int send_all(int socket, void* buffer, size_t size);
-int recv_all(int socket, void* buffer, size_t size);
 
 // ============================================================================
 // Conexión

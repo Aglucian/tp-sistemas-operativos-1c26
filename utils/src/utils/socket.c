@@ -32,6 +32,7 @@ void handshake_server(int socket_cliente, t_log* logger)
     int32_t resultError = -1;
 
     bytes = recv(socket_cliente, &handshake, sizeof(int32_t), MSG_WAITALL);
+    (void)bytes;
 
     if (handshake == 99) {
         bytes = send(socket_cliente, &resultOk, sizeof(int32_t), 0);
@@ -40,6 +41,7 @@ void handshake_server(int socket_cliente, t_log* logger)
         bytes = send(socket_cliente, &resultError, sizeof(int32_t), 0);
         log_info(logger, "Handshake ERROR (protocolo viejo)");
     }
+    (void)bytes;
 }
 
 void handshake_cliente(int socket_cliente, t_log* logger)
@@ -57,6 +59,7 @@ void handshake_cliente(int socket_cliente, t_log* logger)
     } else {
         log_info(logger, "Handshake ERROR (protocolo viejo)");
     }
+    (void)bytes;
 }
 
 int recibir_operacion(int socket_cliente)

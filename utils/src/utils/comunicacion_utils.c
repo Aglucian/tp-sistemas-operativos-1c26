@@ -32,15 +32,15 @@ int recibir_todo(int socket, void* buffer, size_t tamanio)
 //  Envio y recepcion de mensajes con header
 // =============================================================================
 
-int enviar_mensaje(int socket, uint32_t opcode, void* payload, uint32_t tamanio_payload)
+int enviar_mensaje(int socket, uint32_t opcode, void* payload, uint32_t payload_size)
 {
-    t_header header = { .opcode = opcode, .tamanio_payload = tamanio_payload };
-    uint32_t total = sizeof(t_header) + tamanio_payload;
+    t_header header = { .opcode = opcode, .payload_size = payload_size };
+    uint32_t total = sizeof(t_header) + payload_size;
     void* buffer = malloc(total);
 
     memcpy(buffer, &header, sizeof(t_header));
-    if (tamanio_payload > 0 && payload != NULL) {
-        memcpy((char*)buffer + sizeof(t_header), payload, tamanio_payload);
+    if (payload_size > 0 && payload != NULL) {
+        memcpy((char*)buffer + sizeof(t_header), payload, payload_size);
     }
 
     int resultado = enviar_todo(socket, buffer, total);
@@ -48,28 +48,28 @@ int enviar_mensaje(int socket, uint32_t opcode, void* payload, uint32_t tamanio_
     return resultado;
 }
 
-int recibir_mensaje(int socket, uint32_t* opcode, void** payload, uint32_t* tamanio_payload)
+int recibir_mensaje(int socket, uint32_t* opcode, void** payload, uint32_t* payload_size)
 {
     t_header header;
 
     int bytes = recibir_todo(socket, &header, sizeof(t_header));
     if (bytes <= 0) {
-        *opcode          = 0;
-        *payload         = NULL;
-        *tamanio_payload = 0;
+        *opcode       = 0;
+        *payload      = NULL;
+        *payload_size = 0;
         return bytes;
     }
 
-    *opcode          = header.opcode;
-    *tamanio_payload = header.tamanio_payload;
+    *opcode       = header.opcode;
+    *payload_size = header.payload_size;
 
-    if (header.tamanio_payload > 0) {
-        *payload = malloc(header.tamanio_payload);
-        bytes = recibir_todo(socket, *payload, header.tamanio_payload);
+    if (header.payload_size > 0) {
+        *payload = malloc(header.payload_size);
+        bytes = recibir_todo(socket, *payload, header.payload_size);
         if (bytes <= 0) {
             free(*payload);
-            *payload         = NULL;
-            *tamanio_payload = 0;
+            *payload      = NULL;
+            *payload_size = 0;
         }
     } else {
         *payload = NULL;
@@ -132,8 +132,8 @@ int crear_servidor(char* puerto, t_log* logger)
     return socket_servidor;
 }
 
-void iniciar_servidor(char* puerto, char* tipo_conexion, t_log* logger,
-                      pthread_t* hilo, manejador_conexion_t manejador)
+void lanzar_servidor(char* puerto, char* tipo_conexion, t_log* logger,
+                     pthread_t* hilo, manejador_conexion_t manejador)
 {
     int socket_servidor = crear_servidor(puerto, logger);
 
@@ -143,11 +143,11 @@ void iniciar_servidor(char* puerto, char* tipo_conexion, t_log* logger,
     params->logger          = logger;
     params->manejador       = manejador;
 
-    pthread_create(hilo, NULL, (void*) aceptar_clientes, (void*) params);
+    pthread_create(hilo, NULL, (void*) bucle_aceptar_clientes, (void*) params);
     log_info(logger, "Servidor de %s iniciado en puerto %s", tipo_conexion, puerto);
 }
 
-void* aceptar_clientes(void* parametros_void)
+void* bucle_aceptar_clientes(void* parametros_void)
 {
     parametros_servidor* params = (parametros_servidor*) parametros_void;
     int    socket_servidor = params->socket_servidor;
