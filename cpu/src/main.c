@@ -1,136 +1,212 @@
 #include "main.h"
 
-int main(int argc, char* argv[]) {
-    //variables
-    int instancia = argc;
-    // int conexion_k_memory;
-    t_log* logger;
-    t_config* config;
-    t_config_cpu config_cpu;
+t_log* logger = NULL;
 
-    //Inicializacion
-    logger = iniciar_logger("cpu.log","cpu");
-    config = iniciar_config("cpu.config");
-    log_info(logger,"Config creada con exito");
-    log_info(logger,"Config cargada con exito");
+int main(int argc, char* argv[])
+{
+    // ---------- Argumentos de linea de comandos ----------
+    char* archivo_config = "cpu.config";
+    char* cpu_id         = "CPU_0";
 
-    config_cpu = cargar_configuracion(config);
-    log_info(logger,"Conexion creada");
-    
-    // Empaquetamos los argumentos para pasárselos a los hilos
-    t_args_hilo* args = malloc(sizeof(t_args_hilo));
-    args->config = &config_cpu;
-    args->logger = logger;
+    if (argc >= 2) archivo_config = argv[1];
+    if (argc >= 3) cpu_id         = argv[2];
 
-    // 2. Declaramos los identificadores de los hilos
-    pthread_t hilo_kernel_memory; 
-    pthread_t hilo_kernel_scheduler; 
-    pthread_t hilo_memory_stick;
+    // ---------- Inicializacion ----------
+    logger = iniciar_logger("cpu.log", cpu_id);
+    t_config* config = iniciar_config(archivo_config);
+    t_config_cpu config_cpu = cargar_configuracion(config);
 
-    log_info(logger, "Iniciando hilos de conexión...");
+    log_info(logger, "CPU %s iniciada correctamente", cpu_id);
 
-    // 3. Creamos los hilos (arrancan a ejecutarse en paralelo de inmediato)
-    pthread_create(&hilo_memory_stick, NULL, rutina_memory_stick, (void*)args);
-    pthread_create(&hilo_kernel_scheduler, NULL, rutina_kernel_scheduler, (void*)args);
-    pthread_create(&hilo_kernel_memory, NULL, rutina_kernel_memory, (void*)args);
+    // ---------- Conexion a Kernel Memory ----------
+    int socket_km = esperar_conexion_rango(
+        config_cpu.ip_kernel_memory,
+        config_cpu.puerto_kernel_memory,
+        config_cpu.puerto_fin_kernel_memory,
+        logger);
 
+    if (socket_km == -1) {
+        log_error(logger, "No se pudo conectar a Kernel Memory. Abortado.");
+        config_destroy(config);
+        log_destroy(logger);
+        return EXIT_FAILURE;
+    }
 
-    //saludo
+    if (cpu_handshake_km(socket_km, cpu_id) != 0) {
+        close(socket_km);
+        config_destroy(config);
+        log_destroy(logger);
+        return EXIT_FAILURE;
+    }
+
+    // ---------- Conexion a Kernel Scheduler ----------
+    int socket_ks = esperar_conexion_rango(
+        config_cpu.ip_kernel_scheduler,
+        config_cpu.puerto_kernel_scheduler,
+        config_cpu.puerto_fin_kernel_scheduler,
+        logger);
+
+    if (socket_ks == -1) {
+        log_error(logger, "No se pudo conectar a Kernel Scheduler. Abortado.");
+        close(socket_km);
+        config_destroy(config);
+        log_destroy(logger);
+        return EXIT_FAILURE;
+    }
+
+    if (cpu_handshake_ks(socket_ks, cpu_id) != 0) {
+        close(socket_ks);
+        close(socket_km);
+        config_destroy(config);
+        log_destroy(logger);
+        return EXIT_FAILURE;
+    }
+
+    // ---------- Memory Sticks iniciales ----------
+    t_list* lista_ms = list_create();
+
+    // Procesar NEW_MS_INFO que KM pudo haber enviado al conectarnos
+    for (int i = 0; i < 10; i++) {
+        if (cpu_procesar_nuevo_ms(socket_km, &lista_ms, cpu_id, logger) == -1) {
+            log_error(logger, "Error procesando MS inicial");
+            break;
+        }
+        usleep(100000);
+    }
+
+    // Si no se descubrieron MS via KM, intentamos el MS del archivo de config
+    if (list_size(lista_ms) == 0) {
+        log_info(logger, "No se recibieron MS via KM. Intentando MS de config...");
+        int socket_ms_inicial = cpu_conectar_ms(
+            config_cpu.ip_memory_stick,
+            config_cpu.puerto_memory_stick,
+            cpu_id,
+            logger);
+        if (socket_ms_inicial != -1) {
+            t_ms_conexion* ms = malloc(sizeof(t_ms_conexion));
+            ms->socket  = socket_ms_inicial;
+            ms->tamanio = 0;
+            list_add(lista_ms, ms);
+        }
+    }
+
+    log_info(logger, "Memory Sticks conectados: %d", list_size(lista_ms));
+
+    // ---------- Bucle principal ----------
     saludar("cpu");
-    
-    // 4. Esperamos a que los hilos terminen (espero :) )
-    // pthread_join bloquea el main() para que el programa no se cierre instantáneamente.
-    pthread_join(hilo_memory_stick, NULL);
-    pthread_join(hilo_kernel_memory, NULL);
-    pthread_join(hilo_kernel_scheduler, NULL);
 
-    log_info(logger, "Hilos finalizados. Cerrando programa.");
+    while (1) {
+        // Esperar un PID del Kernel Scheduler
+        int pid = cpu_recibir_proceso(socket_ks);
+        if (pid == -1) {
+            log_error(logger, "Kernel Scheduler desconectado. Finalizando.");
+            break;
+        }
 
-    free(args);
+        // Obtener contexto de Kernel Memory
+        t_contexto_cpu contexto;
+        if (cpu_obtener_contexto(socket_km, pid, &contexto) != 0) {
+            log_error(logger, "Error obteniendo contexto para PID=%d", pid);
+            continue;
+        }
+
+        log_info(logger, "PID=%d recibido. PC=%d", pid, contexto.pc);
+
+        // ---------- Ciclo de instruccion ----------
+        while (1) {
+            // --- Check Interrupt (no bloqueante) ---
+            t_tipo_interrupcion tipo_int;
+            int interr = cpu_check_interrupt(socket_ks, &tipo_int);
+
+            if (interr == -1) {
+                log_error(logger, "KS desconectado durante ejecucion");
+                goto fin_ciclo;
+            }
+
+            if (interr == 1) {
+                log_info(logger, "Interrupcion recibida: %d", tipo_int);
+                cpu_guardar_contexto(socket_km, pid, &contexto);
+
+                char motivo[32];
+                if (tipo_int == INTERRUPT_QUANTUM)
+                    strcpy(motivo, "INTERRUPT_QUANTUM");
+                else if (tipo_int == INTERRUPT_PREEMPTION)
+                    strcpy(motivo, "INTERRUPT_PREEMPTION");
+                else
+                    strcpy(motivo, "INTERRUPT_COMPACTATION");
+
+                cpu_devolver_proceso(socket_ks, pid, motivo);
+                break;
+            }
+
+            // --- Fetch instruccion ---
+            char* instruccion = NULL;
+            if (cpu_fetch_instruccion(socket_km, pid, contexto.pc, &instruccion) != 0) {
+                log_error(logger, "Error en fetch de instruccion");
+                break;
+            }
+
+            log_info(logger, "PID=%d PC=%d Instruccion: %s", pid, contexto.pc, instruccion);
+
+            // --- Procesar NEW_MS_INFO si llega en el socket de KM ---
+            cpu_procesar_nuevo_ms(socket_km, &lista_ms, cpu_id, logger);
+
+            // --- Decode + Execute ---
+            t_ejecucion ejec = {
+                .socket_ks = socket_ks,
+                .socket_km = socket_km,
+                .pid       = pid,
+                .logger    = logger,
+                .lista_ms  = lista_ms
+            };
+
+            t_resultado_instruccion r = decodificar_y_ejecutar(instruccion, &contexto, &ejec);
+            free(instruccion);
+
+            if (r == R_CONTINUAR) {
+                contexto.pc++;
+            } else if (r == R_JUMP) {
+                // El PC ya quedó seteado por la instrucción
+            } else if (r == R_ERROR) {
+                log_error(logger, "Error ejecutando instruccion en PID=%d. Guardando y devolviendo a KS.", pid);
+                cpu_guardar_contexto(socket_km, pid, &contexto);
+                cpu_devolver_proceso(socket_ks, pid, "EXIT");
+                break;
+            } else {
+                // R_SYSCALL o R_EXIT — ya se mandaron los mensajes correspondientes
+                break;
+            }
+
+            // Verificar nuevos MS periodicamente
+            cpu_procesar_nuevo_ms(socket_km, &lista_ms, cpu_id, logger);
+        }
+
+        fin_ciclo:;
+    }
+
+    // ---------- Limpieza ----------
+    ms_destruir_lista(lista_ms);
+    close(socket_ks);
+    close(socket_km);
     config_destroy(config);
     log_destroy(logger);
-    
-    return 0;
+
+    return EXIT_SUCCESS;
 }
 
-/*-------------Rutinas de conexion por modulo-------------*/
-void* rutina_kernel_memory(void*arg){
-    //Desempaquetado de argumentos
-    t_args_hilo* args= (t_args_hilo*)arg;
-    log_info(args->logger,"[HILO KERNEL MEMORY] Intentando conexion ...");
-    int conexion_k_memory = conectar_rango_puertos(
-        args->config->ip_kernel_memory, 
-        args->config->puerto_kernel_memory, 
-        args->config->puerto_fin_kernel_memory, 
-        args->logger);
+t_config_cpu cargar_configuracion(t_config* config)
+{
+    t_config_cpu cfg;
 
-    //Check de validez de la conexion    
-    if (conexion_k_memory != -1) {
-        // Lógica de recibir/enviar cosas a memoria en un bucle while(1)
-        // ...
-        liberar_conexion(conexion_k_memory);
-    }
+    cfg.ip_kernel_memory        = config_get_string_value(config, "KERNEL_MEMORY_IP");
+    cfg.puerto_kernel_memory    = config_get_string_value(config, "KERNEL_MEMORY_PUERTO");
+    cfg.puerto_fin_kernel_memory = config_get_string_value(config, "KERNEL_MEMORY_PUERTO_FIN");
+    cfg.ip_kernel_scheduler     = config_get_string_value(config, "KERNEL_SCHEDULER_IP");
+    cfg.puerto_kernel_scheduler = config_get_string_value(config, "KERNEL_SCHEDULER_PUERTO");
+    cfg.puerto_fin_kernel_scheduler = config_get_string_value(config, "KERNEL_SCHEDULER_PUERTO_FIN");
+    cfg.ip_memory_stick         = config_get_string_value(config, "MEMORY_STICK_IP");
+    cfg.puerto_memory_stick     = config_get_string_value(config, "MEMORY_STICK_PUERTO");
+    cfg.puerto_fin_memory_stick = config_get_string_value(config, "MEMORY_STICK_PUERTO_FIN");
 
-    return NULL; // El hilo termina al retornar
+    return cfg;
 }
-void* rutina_kernel_scheduler(void*arg){
-    //Desempaquetado de argumentos
-    t_args_hilo* args= (t_args_hilo*)arg;
-    log_info(args->logger,"[HILO KERNEL SCHEDULER] Intentando conexion ...");
-    int conexion_k_scheduler = conectar_rango_puertos(
-        args->config->ip_kernel_scheduler, 
-        args->config->puerto_kernel_scheduler, 
-        args->config->puerto_fin_kernel_scheduler, 
-        args->logger);
-
-    //Check de validez de la conexion    
-    if (conexion_k_scheduler != -1) {
-        // Lógica de recibir/enviar cosas a memoria en un bucle while(1)
-        // ...
-        liberar_conexion(conexion_k_scheduler);
-    }
-
-    return NULL; // El hilo termina al retornar
-}
-void* rutina_memory_stick(void*arg){
-    //Desempaquetado de argumentos
-    t_args_hilo* args= (t_args_hilo*)arg;
-    log_info(args->logger,"[HILO MEMORY STICK] Intentando conexion ...");
-    int conexion_memory_stick = conectar_rango_puertos(
-        args->config->ip_memory_stick, 
-        args->config->puerto_memory_stick, 
-        args->config->puerto_fin_memory_stick, 
-        args->logger);
-
-    //Check de validez de la conexion    
-    if (conexion_memory_stick != -1) {
-        // Lógica de recibir/enviar cosas a memoria en un bucle while(1)
-        // ...
-        liberar_conexion(conexion_memory_stick);
-    }
-
-    return NULL; // El hilo termina al retornar
-}
-/*-------------Rutinas de conexion por modulo-------------*/
-
-
-
-
-
-/*----------Configuracion para CPU----------*/
-t_config_cpu cargar_configuracion (t_config* config){
-    t_config_cpu config_cpu;
-
-    config_cpu.ip_kernel_memory = config_get_string_value(config,"KERNEL_MEMORY_IP");
-    config_cpu.puerto_kernel_memory = config_get_string_value(config,"KERNEL_MEMORY_PUERTO");
-    config_cpu.puerto_fin_kernel_memory = config_get_string_value(config,"KERNEL_MEMORY_PUERTO_FIN");
-    config_cpu.ip_kernel_scheduler = config_get_string_value(config,"KERNEL_SCHEDULER_IP");
-    config_cpu.puerto_kernel_scheduler = config_get_string_value(config,"KERNEL_SCHEDULER_PUERTO");
-    config_cpu.puerto_fin_kernel_memory = config_get_string_value(config,"KERNEL_MEMORY_PUERTO_FIN");
-    config_cpu.ip_kernel_scheduler = config_get_string_value(config,"MEMORY_STICK_IP");
-    config_cpu.puerto_kernel_scheduler = config_get_string_value(config,"MEMORY_STICK_PUERTO");
-    config_cpu.puerto_fin_kernel_memory = config_get_string_value(config,"KERNEL_MEMORY_PUERTO_FIN");
-    config_cpu.log_level = config_get_string_value(config,"LOG_LEVEL");
-    return config_cpu;
-}
-/*----------Configuracion para CPU----------*/

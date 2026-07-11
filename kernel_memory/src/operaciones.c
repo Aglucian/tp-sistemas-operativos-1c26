@@ -1,53 +1,66 @@
 #include "operaciones.h"
 
-t_list* obtener_lista_instrucciones(char* path_relativo) {
+// ==========================================
+// OPERACIONES DE INSTRUCCIONES
+// ==========================================
+char* obtener_instruccion_por_pc(int32_t pid, int32_t pc) {
+    log_info(logger, "## PID: %d - Obtener instrucción - PC: %d", pid, pc);
+
+    // MOCK: En el TP real vas a tener que buscar el Path del archivo asociado a este PID.
+    // Por ahora, vamos a simular que lo abrimos. 
+    // Acá iría: FILE* archivo = fopen(path_del_pid, "r");
     
-    char* path_base = config_get_string_value(aConfig, "SCRIPTS_BASEPATH");
+    char instruccion_leida[64] = "EXIT"; // Valor por defecto si el PC se pasa de largo
     
-    char* path_absoluto = string_from_format("%s/%s", path_base, path_relativo);
-    
-    FILE* archivo = fopen(path_absoluto, "r");
-    if (archivo == NULL) {
-        log_error(logger, "No se pudo abrir el archivo de pseudocódigo en: %s", path_absoluto);
-        free(path_absoluto);
-        return NULL;
-    }
+    // Simulación de lectura lógica según tu código anterior:
+    if (pc == 0) strcpy(instruccion_leida, "SET AX 10");
+    else if (pc == 1) strcpy(instruccion_leida, "SUM AX BX");
 
-    t_list* lista_instrucciones = list_create();
+    // Log obligatorio
+    log_info(logger, "## PID: %d - Obtener instrucción: %d - Instrucción: %s", pid, pc, instruccion_leida);
 
-    char* linea = NULL;
-    size_t len = 0;
-    ssize_t read;
-
-    while ((read = getline(&linea, &len, archivo)) != -1) {
-        
-        if (read > 0 && linea[read - 1] == '\n') {
-            linea[read - 1] = '\0';
-        }
-        
-        if (strlen(linea) > 0) {
-            char* instruccion = string_duplicate(linea);
-            list_add(lista_instrucciones, instruccion);
-        }
-    }
-
-    
-    free(linea);
-    fclose(archivo);
-    free(path_absoluto);
-
-    return lista_instrucciones;
+    // Retornamos un duplicado en memoria dinámica para que comunicacion.c pueda enviarlo y luego hacerle free()
+    return string_duplicate(instruccion_leida);
 }
 
-int mock_obtener_espacio_libre(void) {
-    int espacio_simulado = 4096;
+// ==========================================
+// OPERACIONES DE MEMORIA (MOCK)
+// ==========================================
+int32_t mock_leer_memoria(int32_t pid, int32_t direccion_logica, int32_t tamanio, char** datos_salida) {
+    // Por ahora direccion fisica es un mock (podría ser igual a la lógica para probar)
+    int32_t dir_fisica_mock = direccion_logica; 
+
+    // Log obligatorio
+    log_info(logger, "## PID: %d - LEER - Dir. Física: %d - Tamaño: %d", pid, dir_fisica_mock, tamanio);
     
-    log_info(logger, "Espacio libre %d", espacio_simulado);
+    // Generamos los datos mockeados ('A') y se los pasamos al puntero doble
+    *datos_salida = malloc(tamanio);
+    memset(*datos_salida, 'A', tamanio);
     
-    return espacio_simulado;
+    return 0; // Código OK
 }
 
-int mock_operacion_memoria() {
-    log_info(logger, "Se realizo la operacion correctamente");
-    return 1; 
+int32_t mock_escribir_memoria(int32_t pid, int32_t direccion_logica, int32_t tamanio) {
+    int32_t dir_fisica_mock = direccion_logica; 
+
+    // Log obligatorio
+    log_info(logger, "## PID: %d - ESCRIBIR - Dir. Física: %d - Tamaño: %d", pid, dir_fisica_mock, tamanio);
+
+    return 0;
+}
+
+int32_t mock_guardar_contexto(int32_t pid, int32_t registros[4]) {
+    // Acá en el futuro actualizarías la estructura administrativa del PID
+    log_info(logger, "## Contexto Guardado para PID: %d (Mock)", pid);
+    return 0; 
+}
+
+void mock_obtener_contexto(int32_t pid, int32_t registros_salida[4]) {
+    log_info(logger, "## Contexto Solicitado para PID: %d (Mock)", pid);
+    
+    // Cargamos los registros con valores dummy
+    registros_salida[0] = 1;
+    registros_salida[1] = 2;
+    registros_salida[2] = 3;
+    registros_salida[3] = 4;
 }
