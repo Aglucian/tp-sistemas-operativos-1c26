@@ -58,8 +58,8 @@ void* servidor_memory_stick(void* arg){
             pthread_t hilo_cliente;
             pthread_create(&hilo_cliente, NULL, atender_cliente_memory_stick, (void*) socket_cliente);
             pthread_detach(hilo_cliente);
+            free(socket_cliente);
         }
-        free(socket_cliente);
     }
     return NULL;
 }
@@ -79,8 +79,9 @@ void* servidor_cpu(void* arg){
             pthread_t hilo_cliente;
             pthread_create(&hilo_cliente, NULL, atender_cliente_cpu, (void*) socket_cliente);
             pthread_detach(hilo_cliente);
+            free(socket_cliente);
         }
-        free(socket_cliente);
+        
     }
     return NULL;
 }

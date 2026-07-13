@@ -3,31 +3,36 @@
 int kernel_scheduler_conexion_fd;
 int swap_conexion_fd;
 
-void* atender_hilo_swap(void* arg){
-    int swap_fd = inicializarPuerto(config_get_string_value(aConfig, "PUERTO_SWAP"));
-    if (swap_fd) log_info(logger, "Escuchando Swap");
-    
-    swap_conexion_fd = escucharPuerto(swap_fd);
-    if (swap_conexion_fd){
-        log_info(logger, "Conectado con Swap");
-        //While(1)
-    }
-    return NULL;
-}
-
 void* atender_hilo_kernel_scheduler(void* arg){
     int kernel_scheduler_fd = inicializarPuerto(config_get_string_value(aConfig, "PUERTO_KERNEL_SCHEDULER"));
     if (kernel_scheduler_fd) log_info(logger, "Escuchando Kernel Scheduler");
     
     kernel_scheduler_conexion_fd = escucharPuerto(kernel_scheduler_fd);
-    if (kernel_scheduler_conexion_fd){
+    
+    // Valido que se haya conectado
+    if (kernel_scheduler_conexion_fd != -1){ // Se conecta bien
         log_info(logger, "Conectado con Kernel Scheduler");
-        // While(1)
-    }else{
+        
+        while(1) {
+            // Esperamos operacion de scheduler
+            int cod_op = recibir_operacion(kernel_scheduler_conexion_fd);
+            
+            // Verifico que sea válido el cod_op
+            if (cod_op == -1) {
+                log_error(logger, "El KERNEL SCHEDULER se ha desconectado");
+                break;
+            }
+            
+            // Proceso cod_op
+            atender_peticion_kernel_scheduler(cod_op, kernel_scheduler_conexion_fd, logger);
+        }
+    } else { // Si falla la conexion
         log_error(logger, "ERROR no se pudo conectar con kernel scheduler");
     }
+    
     return NULL;
 }
+
 void atender_peticion_kernel_scheduler(int cod_op, int socket, t_log* logger) {
      switch (cod_op) {
         case OBTENER_ESPACIO_LIBRE: {
@@ -54,8 +59,51 @@ void atender_peticion_kernel_scheduler(int cod_op, int socket, t_log* logger) {
     }
 }
 
+void* atender_hilo_swap(void* arg){
+    int swap_fd = inicializarPuerto(config_get_string_value(aConfig, "PUERTO_SWAP"));
+    if (swap_fd) log_info(logger, "Escuchando Swap");
+    
+    swap_conexion_fd = escucharPuerto(swap_fd);
+    if (swap_conexion_fd){
+        log_info(logger, "Conectado con Swap");
+        while(1) {
+            // Esperamos operacion de Swap
+            int cod_op = recibir_operacion(swap_conexion_fd);
+            
+            // Verifico que sea válido el cod_op
+            if (cod_op == -1) {
+                log_error(logger, "El modulo SWAP se ha desconectado");
+                break;
+            }
+            
+            // Proceso cod_op
+            atender_peticion_kernel_scheduler(cod_op, kernel_scheduler_conexion_fd, logger);
+        }
+    }else{
+        log_error(logger, "ERROR no se pudo conectar con swap");
+    }
+    return NULL;
+}
+void* atender_cliente_cpu(void* arg) {
+    int socket_cpu = *(int*)arg;
+    
+    free(arg); 
 
-void atender_peticion_cpu(int cod_op, int socket_actual) {
+    while (1) {
+       
+        int cod_op = recibir_operacion(socket_cpu);
+
+        if (cod_op == -1) {
+            log_error(logger, "La CPU conectada al socket %d se ha desconectado", socket_cpu);
+            break;
+        }
+        atender_peticion_cpu(cod_op, socket_cpu, logger);
+    }
+
+    return NULL;
+}
+
+void atender_peticion_cpu(int cod_op, int socket_actual, t_log* logger) {
     switch (cod_op) {
         case OBTENER_INSTRUCCIONES: {
             int32_t pid, pc;
