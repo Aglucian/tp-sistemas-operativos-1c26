@@ -56,7 +56,9 @@ void* esperar_cliente(void* parametros)
 {
 	parametros_conexion* argumentos = (parametros_conexion*) parametros;
 	int socket_servidor = argumentos->socket_servidor;
-	char* tipo_conexion = argumentos->tipo_conexion; 
+	char* tipo_conexion = argumentos->tipo_conexion;
+	parametros->handler = argumentos->handler;
+	 
 	t_log* logger = argumentos->logger;
 	free(parametros);
 
@@ -101,44 +103,45 @@ void handshake_server(int socket_cliente, t_log* logger){
 		log_info(logger, "Handshake ERROR");
 	}
 }
-int recibir_operacion(void*){
-	return 0;
+int recibir_operacion(int socket_cliente){
+	int cod_op;
+
+    int bytes = recv(socket_cliente, &cod_op, sizeof(int32_t), MSG_WAITALL);
+    if (bytes > 0) {
+        return cod_op;
+    } else {
+        return -1; 
+    }
 }
 void* atender_cliente(void* parametros){
 
 	parametros_atender* argumentos = (parametros_atender*) parametros;
 	int* cliente = argumentos->socket_cliente;
 	t_log* logger = argumentos->logger;
-	//free(parametros);
+	t_handler handler = argumentos->handler;
+	
+	int socket_actual = *cliente;
+	free(parametros);
+	
 	log_info(logger, "atender_cliente");
     
     while (1) {
-		int cod_op = recibir_operacion(*cliente);
-		log_info(logger, "cod_op: %d", cod_op);
-		switch (cod_op) {
-		/*case MENSAJE:
-			recibir_mensaje(cliente_fd);
-			break;
-		case PAQUETE:
-			lista = recibir_paquete(cliente_fd);
-			log_info(logger, "Me llegaron los siguientes valores:\n");
-			list_iterate(lista, (void*) iterator);
-			break;*/
-		case -1:
-			log_error(logger, "el cliente se desconecto. Terminando servidor");
-			free(cliente);
-			free(parametros);
-			return NULL;
-		default:
-			log_warning(logger,"Operacion desconocida. No quieras meter la pata");
-			break;
-		}
+		int cod_op = recibir_operacion(socket_actual);
+		
+		if (cod_op == -1) {
+        	log_error(logger, "Cliente desconectado");
+            close(socket_actual);
+            free(cliente);
+            return NULL;
+        }
+
+		handler(cod_op, socket_actual,logger); //se atiende en cada modulo
 	}
 
-	//return NULL;
+	return NULL;
 }
 
-void iniciar_servidor(char* puerto, char* tipo_conexion, t_log* logger, pthread_t* thread) {
+void iniciar_servidor(char* puerto, char* tipo_conexion, t_log* logger, pthread_t* thread, t_handler handler) {
     
     int socket = crear_servidor(puerto, logger);
     log_info(logger, "Servidor %s listo para recibir conexiones", tipo_conexion);
@@ -147,6 +150,7 @@ void iniciar_servidor(char* puerto, char* tipo_conexion, t_log* logger, pthread_
     parametros->socket_servidor = socket;
     parametros->tipo_conexion = tipo_conexion;
     parametros->logger = logger;
+	parametros->handler = handler;
 
     pthread_create(thread, NULL, (void*) esperar_cliente, (void*) parametros);
 }
@@ -154,49 +158,39 @@ void iniciar_servidor(char* puerto, char* tipo_conexion, t_log* logger, pthread_
 
 //--------------------CLIENTE-----------------------
 
-int crear_conexion(char *ip, char* puerto)
-{
-	int err;
-	
-	struct addrinfo hints;
-	struct addrinfo *server_info;
+// Retorna el socket conectado, o -1 si hubo un error (ej: puerto sin escuchar)
+int crear_conexion(char* ip, char* puerto, t_log* logger) {
+    struct addrinfo hints;
+    struct addrinfo *server_info;
 
-	memset(&hints, 0, sizeof(hints));
-	hints.ai_family = AF_INET;
-	hints.ai_socktype = SOCK_STREAM;
-	hints.ai_flags = AI_PASSIVE;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
 
-	err = getaddrinfo(ip, puerto, &hints, &server_info);
+    getaddrinfo(ip, puerto, &hints, &server_info);
 
-	if (err !=0){
-        // gai_strerror te imprime exactamente por qué falló getaddrinfo
-        fprintf(stderr, "Error en getaddrinfo: %s (IP: %s, Puerto: %s)\n", gai_strerror(err), ip, puerto);
-        abort(); // O return -1, dependiendo de cómo manejes los errores
+    int socket_cliente = socket(server_info->ai_family,
+                                server_info->ai_socktype,
+                                server_info->ai_protocol);
+
+    // Intentamos conectar
+    int result = connect(socket_cliente, server_info->ai_addr, server_info->ai_addrlen);
+    
+    freeaddrinfo(server_info); // Ya no lo necesitamos
+
+    if (result == -1) {
+        // Falló la conexión. Verificamos si fue porque el puerto estaba "cerrado"
+        if (errno == ECONNREFUSED) {
+            log_error(logger, "El puerto %s está cerrado. No hay servidor escuchando.", puerto);
+        } else {
+            log_error(logger, "Error de conexión genérico: %s", strerror(errno));
+        }
+        
+        close(socket_cliente);
+        return -1; // Retornamos -1 para avisarle a la otra función que falló
     }
-	// Socket cliente.
-	int socket_cliente;
 
-	socket_cliente = socket(server_info->ai_family,
-                            server_info->ai_socktype,
-                            server_info->ai_protocol);
-
-	if(socket_cliente == -1){
-		 error_show("No se pudo crear socket del cliente");
-		 freeaddrinfo(server_info); // Siempre liberar memoria antes de abortar
-		 abort();
-	}						
-
-	// Ahora que tenemos el socket, vamos a conectarlo
-    err = connect(socket_cliente, server_info->ai_addr, server_info->ai_addrlen);
-
-	if (err == -1) {
-    	error_show("No se pudo hacer connect");
-    	abort();
-	}
-
-	freeaddrinfo(server_info);
-
-	return socket_cliente;
+    return socket_cliente; // Éxito: retornamos el File Descriptor del socket
 }
 
 void handshake_cliente(int socket_cliente, t_log* logger){
@@ -225,8 +219,11 @@ void liberar_conexion(int socket_cliente)
 
 int iniciar_conexion(char* ip, char* puerto, t_log* logger) {
     
-    int socket = crear_conexion(ip, puerto);
-	log_info(logger,"Conexion creada");
+    int socket = crear_conexion(ip, puerto,logger);
+	if(socket == -1){
+		log_warning(logger,"No se pudo establecer la conexión. Abortando handshake.");
+	}
+	log_info(logger,"Conexion creada puerto:%s, ip:%s",puerto,ip);
     handshake_cliente(socket, logger);
 	liberar_conexion(socket);
 

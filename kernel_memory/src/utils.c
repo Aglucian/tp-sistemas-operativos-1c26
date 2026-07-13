@@ -1,0 +1,21 @@
+#include "utils.h"
+
+
+
+t_config_kernel_memory cargar_configuracion_memory(t_config* config) {
+    t_config_kernel_memory config_kernel_memory;
+
+    config_kernel_memory.log_level = config_get_string_value(config, "LOG_LEVEL");
+    config_kernel_memory.allocation_strategy = config_get_string_value(config, "ALLOCATION_STRATEGY");
+    config_kernel_memory.scripts_basepath = config_get_string_value(config, "SCRIPTS_BASEPATH");
+    config_kernel_memory.ip = config_get_string_value(config, "IP");
+    config_kernel_memory.puerto_cpu = config_get_string_value(config, "PUERTO_CPU");
+    config_kernel_memory.puerto_kernel_scheduler = config_get_string_value(config, "PUERTO_KERNEL_SCHEDULER");
+    config_kernel_memory.puerto_memory_stick = config_get_string_value(config, "PUERTO_MEMORY_STICK");
+    config_kernel_memory.puerto_swap = config_get_string_value(config, "PUERTO_SWAP");
+    config_kernel_memory.segment_max_size = config_get_int_value(config, "SEGMENT_MAX_SIZE");
+    config_kernel_memory.instruction_delay = config_get_int_value(config, "INSTRUCTION_DELAY");
+    config_kernel_memory.compaction_delay = config_get_int_value(config, "COMPACTION_DELAY");
+
+    return config_kernel_memory;
+}
