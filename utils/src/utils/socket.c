@@ -57,7 +57,7 @@ void* esperar_cliente(void* parametros)
 	parametros_conexion* argumentos = (parametros_conexion*) parametros;
 	int socket_servidor = argumentos->socket_servidor;
 	char* tipo_conexion = argumentos->tipo_conexion;
-	parametros->handler = argumentos->handler;
+	// parametros->handler = argumentos->handler;
 	 
 	t_log* logger = argumentos->logger;
 	free(parametros);
