@@ -1,10 +1,11 @@
 #include "comunicacion.h"
+#include "operaciones.h"
 
 int kernel_scheduler_conexion_fd;
 int swap_conexion_fd;
 
 void* atender_hilo_kernel_scheduler(void* arg){
-    int kernel_scheduler_fd = inicializarPuerto(config_get_string_value(aConfig, "PUERTO_KERNEL_SCHEDULER"));
+    int kernel_scheduler_fd = inicializarPuerto(config_kernel_memory.puerto_kernel_scheduler);
     if (kernel_scheduler_fd) log_info(logger, "Escuchando Kernel Scheduler");
     
     kernel_scheduler_conexion_fd = escucharPuerto(kernel_scheduler_fd);
@@ -41,16 +42,15 @@ void atender_peticion_kernel_scheduler(int cod_op, int socket, t_log* logger) {
             break;
         }
 
-        case CREAR_PROCESO: {
-            int32_t pid;
-            recv(socket, &pid, sizeof(int32_t), MSG_WAITALL);
-
-            // despues vamos a guardar path también
-            log_info(logger, "## PID: %d - Proceso Creado", pid);
-
-            int32_t ok = 0;
-            send(socket, &ok, sizeof(int32_t), 0);
+        case CREAR_PROCESO: { //necesitamos: PID + path del archivo de instrucciones
+            atender_creacion_proceso(socket);
             break;
+        }
+
+        case CREAR_SEGMENTO: { //necesitamos: PID + ID del segmento + tamaño
+            atender_creacion_segmento(socket);
+            break;
+
         }
 
         default:
@@ -183,12 +183,47 @@ void atender_peticion_cpu(int cod_op, int socket_actual, t_log* logger) {
 }
 
 void* atender_cliente_memory_stick(void* arg) {
-    int socket_memory_stick_cliente = *((int*) arg);
-    int cod_op;
+    int socket_memory_stick = *((int*) arg);
     free(arg);
-    while (recv(socket_memory_stick_cliente, &cod_op, sizeof(int), MSG_WAITALL) > 0) {
-        
-        switch (cod_op) {
+    
+    int32_t tamanio_memory_stick;
+
+    int bytes_recibidos = recv(socket_memory_stick, &tamanio_memory_stick, sizeof(int32_t), MSG_WAITALL);
+
+    if (bytes_recibidos <= 0) {
+        log_error(logger, "El Memory Stick se desconectó antes de informar su tamaño");
+        close(socket_memory_stick);
+        return NULL;
+    }
+
+    if (tamanio_memory_stick <= 0) {
+        log_error(logger, "El Memory Stick informó un tamaño inválido: %d", tamanio_memory_stick);
+        close(socket_memory_stick);
+        return NULL;
+    }
+
+    registrar_memory_stick(socket_memory_stick, (uint32_t) tamanio_memory_stick);
+
+    log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio_memory_stick);
+
+    /*
+     * El hilo queda atento a la desconexion.
+     * Si Kernel Memory tambien intercambia mensajes con Memory Stick, 
+     * este loop debe procesarlos
+     */
+    while (1) {
+        int32_t cod_op;
+
+        int resultado = recv(socket_memory_stick, &cod_op, sizeof(int32_t), MSG_WAITALL);
+
+        if (resultado <= 0) {
+            log_error(logger, "Se desconectó un Memory Stick");
+            manejar_desconexion_memory_stick(socket_memory_stick);
+            break;
+        }
+
+        //procesar operaciones
+         switch (cod_op) {
             
             case -1:
                 log_error(logger, "La CPU se desconectó inesperadamente.");
@@ -199,7 +234,112 @@ void* atender_cliente_memory_stick(void* arg) {
                 break;
         }
     }
-    log_info(logger, "Memory Stick desconocido");
-    close(socket_memory_stick_cliente);
+
+    close(socket_memory_stick);
     return NULL;
+}
+
+void registrar_memory_stick(int socket, uint32_t tamanio) {
+    t_memory_stick* memory_stick = malloc(sizeof(t_memory_stick));
+
+    if (memory_stick == NULL) {
+        log_error(logger, "No se pudo reservar memoria para registrar el Memory Stick");
+        return;
+    }
+
+    pthread_mutex_lock(&mutex_memory_sticks);
+
+    memory_stick->socket = socket;
+    memory_stick->base_global = tamanio_memoria_total;
+    memory_stick->tamanio = tamanio;
+
+    list_add(memory_sticks, memory_stick);
+    tamanio_memoria_total += tamanio;
+
+    pthread_mutex_unlock(&mutex_memory_sticks);
+
+    agregar_hueco_libre(memory_stick->base_global, memory_stick->tamanio);
+
+    notificar_memoria_disponible_al_scheduler();
+}
+
+void agregar_hueco_libre(uint32_t base, uint32_t tamanio) {
+    pthread_mutex_lock(&mutex_huecos);
+
+    int cantidad_huecos = list_size(huecos_libres);
+
+    if (cantidad_huecos > 0) {
+        t_hueco* ultimo_hueco = list_get(huecos_libres, cantidad_huecos - 1);
+
+        uint32_t fin_ultimo_hueco = ultimo_hueco->base + ultimo_hueco->tamanio;
+
+        if (fin_ultimo_hueco == base) {
+            ultimo_hueco->tamanio += tamanio;
+
+            pthread_mutex_unlock(&mutex_huecos);
+            return;
+        }
+    }
+
+    t_hueco* nuevo_hueco = malloc(sizeof(t_hueco));
+
+    if (nuevo_hueco == NULL) {
+        log_error(logger, "No se pudo crear el nuevo hueco libre");
+
+        pthread_mutex_unlock(&mutex_huecos);
+        return;
+    }
+
+    nuevo_hueco->base = base;
+    nuevo_hueco->tamanio = tamanio;
+
+    list_add(huecos_libres, nuevo_hueco);
+
+    pthread_mutex_unlock(&mutex_huecos);
+}
+
+void manejar_desconexion_memory_stick(int socket) {
+
+    log_error(logger, "Memory Stick desconectado: la memoria se considera corrupta");
+
+    notificar_memoria_corrupta_al_scheduler();
+}
+
+bool enviar_codigo_al_scheduler(int32_t codigo) {
+    pthread_mutex_lock(&mutex_scheduler);
+
+    if (socket_kernel_scheduler < 0) {
+        log_error(logger, "No se pudo avisar al Kernel Scheduler");
+
+        pthread_mutex_unlock(&mutex_scheduler);
+        return false;
+    }
+
+    ssize_t bytes_enviados = send(socket_kernel_scheduler, &codigo, sizeof(int32_t), 0);
+
+    pthread_mutex_unlock(&mutex_scheduler);
+
+    if (bytes_enviados != sizeof(int32_t)) {
+        log_error(logger,"No se pudo enviar correctamente el aviso al Kernel Scheduler");
+
+        return false;
+    }
+
+    return true;
+}
+
+void notificar_memoria_disponible_al_scheduler() {
+    int32_t codigo = MEMORIA_DISPONIBLE;
+
+    if (enviar_codigo_al_scheduler(codigo)) {
+        log_info(logger, "Se notificó al Kernel Scheduler que hay más memoria disponible");
+    }
+}
+
+void notificar_memoria_corrupta_al_scheduler() {
+    int32_t codigo = MEMORIA_CORRUPTA;
+
+    if (enviar_codigo_al_scheduler(codigo)) {
+        log_info(logger, "Se notificó corrupción de memoria al Kernel Scheduler");
+    }
 }
