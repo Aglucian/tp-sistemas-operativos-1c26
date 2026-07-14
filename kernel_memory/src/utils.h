@@ -18,6 +18,29 @@ typedef struct
     char* puerto_swap;
 } t_config_kernel_memory;
 
+typedef struct {
+    t_config_kernel_memory config;
+
+    t_list* procesos;
+    t_list* huecos_libres;
+    t_list* memory_sticks;
+
+    uint32_t tamanio_memoria_total;
+
+    int socket_kernel_scheduler;
+    int socket_swap;
+
+    pthread_mutex_t mutex_procesos;
+    pthread_mutex_t mutex_huecos;
+    pthread_mutex_t mutex_memory_sticks;
+} t_kernel_memory;
+
+typedef struct {
+    int socket;
+    uint32_t tamanio;
+    uint32_t base_global;
+} t_memory_stick;
+
 
 t_config_kernel_memory cargar_configuracion_memory(t_config* config);
 t_config_kernel_memory config_kernel_memory;

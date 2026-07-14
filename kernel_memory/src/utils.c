@@ -19,3 +19,15 @@ t_config_kernel_memory cargar_configuracion_memory(t_config* config) {
 
     return config_kernel_memory;
 }
+
+void inicializar_estructuras_kernel_memory() {
+    memory_sticks = list_create();
+    huecos_libres = list_create();
+    procesos = list_create();
+
+    tamanio_memoria_total = 0;
+
+    pthread_mutex_init(&mutex_memory_sticks, NULL);
+    pthread_mutex_init(&mutex_huecos, NULL);
+    pthread_mutex_init(&mutex_procesos, NULL);
+}

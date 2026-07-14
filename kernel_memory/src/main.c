@@ -4,6 +4,17 @@
 
 int cpu_fd;
 
+t_list* memory_sticks;
+t_list* huecos_libres;
+t_list* procesos;
+
+uint32_t tamanio_memoria_total;
+
+pthread_mutex_t mutex_memory_sticks;
+pthread_mutex_t mutex_huecos;
+pthread_mutex_t mutex_procesos;
+
+
 int main(int argc, char* argv[]) {
         logger = iniciar_logger("tp_requiemSO.log", "log_kernel_memory");
         if (logger == NULL) return EXIT_FAILURE;
@@ -15,6 +26,8 @@ int main(int argc, char* argv[]) {
         }
 
         config_kernel_memory = cargar_configuracion_memory(aConfig);
+
+        inicializar_estructuras_kernel_memory();
 
         pthread_t thread_scheduler, thread_swap, thread_ms, thread_cpu;
 
@@ -53,12 +66,13 @@ void* servidor_memory_stick(void* arg){
         
         if (*socket_cliente == -1){
             log_error(logger, "ERROR, fallo al conectar un Memory Stick");
+            free(socket_cliente);
         } else {
             log_info(logger, "Nuevo Memory Stick conectado");
             pthread_t hilo_cliente;
             pthread_create(&hilo_cliente, NULL, atender_cliente_memory_stick, (void*) socket_cliente);
             pthread_detach(hilo_cliente);
-            free(socket_cliente);
+            free(socket_cliente); //creo que hay que liberarlo en atender_cliente_memory_stick
         }
     }
     return NULL;
@@ -79,7 +93,7 @@ void* servidor_cpu(void* arg){
             pthread_t hilo_cliente;
             pthread_create(&hilo_cliente, NULL, atender_cliente_cpu, (void*) socket_cliente);
             pthread_detach(hilo_cliente);
-            free(socket_cliente);
+            free(socket_cliente); //creo que hay que liberarlo en atender_cliente_cpu
         }
         
     }

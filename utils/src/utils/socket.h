@@ -36,7 +36,14 @@ typedef enum {
     ESCRIBIR_MEMORIA,
     GUARDAR_CONTEXTO,
     OBTENER_CONTEXTO,
-    CREAR_PROCESO
+    CREAR_PROCESO,
+    CREAR_SEGMENTO,
+    //entre kernel memory y kernel scheduler
+    MEMORIA_DISPONIBLE,
+    MEMORIA_CORRUPTA,
+    SOLICITAR_DESALOJO_POR_COMPACTACION,
+    COMPACTACION_FINALIZADA,
+    CPU_DESALOJADAS
 } op_code;
 
 int crear_servidor(char*, t_log*);
