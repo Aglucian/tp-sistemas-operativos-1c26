@@ -27,8 +27,7 @@ t_config* iniciar_config(char* ruta)
 
 void terminar_programa(int conexion, t_log* logger, t_config* config)
 {
-	// Finalizo conexion, log y configuracion
-	liberar_conexion(conexion);
+	cerrar_conexion(conexion);
 	log_destroy(logger);
 	config_destroy(config);
 }

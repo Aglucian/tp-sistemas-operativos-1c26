@@ -152,25 +152,30 @@ int main(int argc, char* argv[])
             cpu_procesar_nuevo_ms(socket_km, &lista_ms, cpu_id, logger);
 
             // --- Decode + Execute ---
-            // TODO: implementar logica de decodificacion y ejecucion de instrucciones.
-            // Al encontrar syscall:
-            //   cpu_guardar_contexto(socket_km, pid, &contexto);
-            //   cpu_devolver_proceso(socket_ks, pid, "SYSCALL");
-            //   cpu_syscall_mem_alloc(socket_ks, pid, seg_id, tam);
-            //   break;
-            //
-            // Al encontrar EXIT:
-            //   cpu_guardar_contexto(socket_km, pid, &contexto);
-            //   cpu_devolver_proceso(socket_ks, pid, "EXIT");
-            //   break;
-            //
-            // Caso contrario:
-            //   contexto.pc++;
+            t_ejecucion ejec = {
+                .socket_ks = socket_ks,
+                .socket_km = socket_km,
+                .pid       = pid,
+                .logger    = logger,
+                .lista_ms  = lista_ms
+            };
 
-            // --- Fin del esqueleto del ciclo ---
+            t_resultado_instruccion r = decodificar_y_ejecutar(instruccion, &contexto, &ejec);
             free(instruccion);
 
-            contexto.pc++;
+            if (r == R_CONTINUAR) {
+                contexto.pc++;
+            } else if (r == R_JUMP) {
+                // El PC ya quedó seteado por la instrucción
+            } else if (r == R_ERROR) {
+                log_error(logger, "Error ejecutando instruccion en PID=%d. Guardando y devolviendo a KS.", pid);
+                cpu_guardar_contexto(socket_km, pid, &contexto);
+                cpu_devolver_proceso(socket_ks, pid, "EXIT");
+                break;
+            } else {
+                // R_SYSCALL o R_EXIT — ya se mandaron los mensajes correspondientes
+                break;
+            }
 
             // Verificar nuevos MS periodicamente
             cpu_procesar_nuevo_ms(socket_km, &lista_ms, cpu_id, logger);

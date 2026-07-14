@@ -53,13 +53,13 @@ void* servidor_memory_stick(void* arg){
         
         if (*socket_cliente == -1){
             log_error(logger, "ERROR, fallo al conectar un Memory Stick");
-            free(socket_cliente);
         } else {
             log_info(logger, "Nuevo Memory Stick conectado");
             pthread_t hilo_cliente;
             pthread_create(&hilo_cliente, NULL, atender_cliente_memory_stick, (void*) socket_cliente);
             pthread_detach(hilo_cliente);
         }
+        free(socket_cliente);
     }
     return NULL;
 }
@@ -74,13 +74,13 @@ void* servidor_cpu(void* arg){
         
         if(*socket_cliente == -1){
             log_error(logger, "ERROR, fallo al conectar una CPU");
-            free(socket_cliente);
         }else{
             log_info(logger, "Nueva CPU conectada");
             pthread_t hilo_cliente;
             pthread_create(&hilo_cliente, NULL, atender_cliente_cpu, (void*) socket_cliente);
             pthread_detach(hilo_cliente);
         }
+        free(socket_cliente);
     }
     return NULL;
 }
