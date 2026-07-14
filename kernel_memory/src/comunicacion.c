@@ -1,4 +1,5 @@
 #include "comunicacion.h"
+#include "operaciones.h"
 
 int kernel_scheduler_conexion_fd;
 int swap_conexion_fd;
