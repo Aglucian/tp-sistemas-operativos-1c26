@@ -66,6 +66,7 @@ void* atender_hilo_swap(void* arg){
     swap_conexion_fd = escucharPuerto(swap_fd);
     if (swap_conexion_fd){
         log_info(logger, "Conectado con Swap");
+        inicializar_bitmap_swap(tamanio_swap_total, tamaño_bloque_swap); // TODO VER COMO OBTENGO LOS PARAMETROS
         while(1) {
             // Esperamos operacion de Swap
             int cod_op = recibir_operacion(swap_conexion_fd);

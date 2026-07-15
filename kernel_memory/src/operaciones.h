@@ -6,6 +6,7 @@
 extern t_log* logger;
 extern t_config* aConfig;
 
+
 typedef struct {
     uint32_t pc;
 
@@ -35,12 +36,22 @@ typedef struct {
     uint32_t tamanio;
 } t_segmento;
 
+typedef struct {
+    int id_segmento;
+    uint32_t tamanio;
+    t_list* bloques_swap_asignados;
+} t_segmento_suspendido;
+
 typedef enum {
     SEGMENTO_CREADO = 0,
     SIN_MEMORIA = 1,
     NECESITA_COMPACTACION = 2,
     ERROR_SEGMENTO = 3
 } t_resultado_segmento;
+
+typedef enum{
+    PROCESO_SUSPENDIDO = 4
+}t_resultado_proceso;
 
 typedef struct {
     int pid;
@@ -54,10 +65,22 @@ typedef struct {
     uint32_t tamanio;
 } t_hueco;
 
+// Bitmap para saber los bloques que estan ocupados en SWAP
+t_bitarray* bitmap_swap;
+void* bitmap_buffer;
+uint32_t cantidad_total_bloques_swap;
+
+void inicializar_bitmap_swap(uint32_t tamano_total_swap, uint32_t tamano_bloque);
+void liberar_bloque_swap(int indice_bloque);
+int buscar_y_ocupar_bloque_libre_en_bitmap();
+void destruir_bitmap_swap();
+
+
 t_proceso_memoria* crear_proceso_memoria(int pid, const char* path_relativo);
 bool registrar_proceso(int pid, const char* path_relativo);
 bool existe_proceso(int pid);
 void atender_creacion_proceso(int socket);
+t_resultado_proceso suspender_proceso(int pid);
 
 t_proceso_memoria* buscar_proceso_por_pid(int pid);
 void atender_creacion_segmento(int socket);

@@ -206,13 +206,10 @@ t_hueco* seleccionar_hueco(uint32_t tamanio) {
     if (strcmp(config_kernel_memory.allocation_strategy, "WORST") == 0) {
         return seleccionar_hueco_worst_fit(tamanio);
     }
-
     log_error(logger,"Estrategia de asignación desconocida: %s",config_kernel_memory.allocation_strategy);
 
     return NULL;
 }
-
-
 
 char* obtener_instruccion_por_pc(int32_t pid, int32_t pc) {
     log_info(logger, "## PID: %d - Obtener instrucción - PC: %d", pid, pc);
@@ -233,6 +230,142 @@ char* obtener_instruccion_por_pc(int32_t pid, int32_t pc) {
     // Retornamos un duplicado en memoria dinámica para que comunicacion.c pueda enviarlo y luego hacerle free()
     return string_duplicate(instruccion_leida);
 }
+
+
+// ---- COMPACTACION ----
+
+bool ordenar_segmentos_por_base(void* a, void* b) {
+    t_segmento* seg_a = (t_segmento*) a;
+    t_segmento* seg_b = (t_segmento*) b;
+    return seg_a->base < seg_b->base;
+}
+
+void compactar_memoria(t_list* todos_los_procesos) {
+    
+    t_list* todos_los_segmentos = list_create();
+    
+    for(int i = 0; i < list_size(todos_los_procesos); i++) {
+        t_proceso_memoria* proc = list_get(todos_los_procesos, i);
+        list_add_all(todos_los_segmentos, proc->contexto->tabla_segmentos);
+    }
+    
+    list_sort(todos_los_segmentos, ordenar_segmentos_por_base);
+    
+    // Reasigno base y muevo memoria
+    uint32_t nueva_base_disponible = 0;
+    
+    for(int i = 0; i < list_size(todos_los_segmentos); i++) {
+        t_segmento* seg = list_get(todos_los_segmentos, i);
+        
+        if (seg->base != nueva_base_disponible) {
+            mover_memoria_fisica(seg->base, nueva_base_disponible, seg->tamanio);
+            
+            seg->base = nueva_base_disponible;
+        }
+        
+        nueva_base_disponible += seg->tamanio;
+    }
+    
+    actualizar_huecos_post_compactacion(nueva_base_disponible);
+    
+    int delay = (*config_get_string_value(aConfig, "PUERTO_KERNEL_SCHEDULER"));
+    usleep(delay * 1000);
+    list_destroy(todos_los_segmentos);
+}
+
+// ---- FIN COMPACTACION ----
+
+// ---- SUSPENCION DE PROCESO ----
+
+t_resultado_proceso suspender_proceso(int pid) {
+    t_proceso_memoria* proceso = buscar_proceso_por_pid(pid);
+    
+    // Obtenemos el tamaño de bloque configurado para el SWAP
+    uint32_t tamano_bloque = obtener_tamano_bloque_swap(); // TODO : Se lo tengo que pedir a SWAP
+    
+    // Lista para guardar dónde quedó cada segmento
+    t_list* tabla_segmentos_suspendidos = list_create();
+
+    for (int i = 0; i < list_size(proceso->contexto->tabla_segmentos); i++) {
+        t_segmento* seg = list_get(proceso->contexto->tabla_segmentos, i);
+        
+        int bloques_necesarios = ceil((double)seg->tamanio / tamano_bloque);
+        
+        t_segmento_suspendido* seg_susp = malloc(sizeof(t_segmento_suspendido));
+        seg_susp->id_segmento = seg->id_segmento;
+        seg_susp->tamanio = seg->tamanio;
+        seg_susp->bloques_swap_asignados = list_create();
+
+        uint32_t bytes_restantes = seg->tamanio;
+        uint32_t offset = 0;
+
+        for (int b = 0; b < bloques_necesarios; b++) {
+            int nro_bloque_libre = buscar_y_ocupar_bloque_libre_en_bitmap();
+            list_add(seg_susp->bloques_swap_asignados, (void*)(intptr_t)nro_bloque_libre);
+            
+            uint32_t bytes_a_leer = (bytes_restantes > tamano_bloque) ? tamano_bloque : bytes_restantes;
+            
+            // Leemos de los Memory Sticks
+            void* buffer_bloque = leer_memoria_fisica(seg->base + offset, bytes_a_leer);
+            
+            escribir_bloque_en_swap(nro_bloque_libre, buffer_bloque, bytes_a_leer); // TODO
+            
+            free(buffer_bloque);
+            offset += bytes_a_leer;
+            bytes_restantes -= bytes_a_leer;
+        }
+        
+        list_add(tabla_segmentos_suspendidos, seg_susp);
+
+        liberar_segmento_fisico(seg);
+    }
+    list_destroy_and_destroy_elements(proceso->contexto->tabla_segmentos, free);
+    proceso->contexto->tabla_segmentos = tabla_segmentos_suspendidos;
+    
+    notificar_suspension_exitosa_al_scheduler(pid); // TODO
+    return PROCESO_SUSPENDIDO;
+}
+
+void inicializar_bitmap_swap(uint32_t tamano_total_swap, uint32_t tamano_bloque) {
+    cantidad_total_bloques_swap = tamano_total_swap / tamano_bloque;
+    
+    // Calculamos cuántos bytes de memoria necesitamos para representar esos bits
+    // dividido 8 para pasarlo a bytes. Redondeamos para arriba
+    size_t bytes_necesarios = ceil((double)cantidad_total_bloques_swap / 8.0);
+    
+    // Reservamos la memoria y la inicializamos en 0 (calloc llena de ceros). 
+    // Un 0 (cero) significará que el bloque está LIBRE.
+    bitmap_buffer = calloc(1, bytes_necesarios);
+    
+    // Creamos el t_bitarray de las commons. 
+    // LSB_FIRST (Least Significant Bit First) es el modo estándar recomendado.
+    bitmap_swap = bitarray_create_with_mode(bitmap_buffer, bytes_necesarios, LSB_FIRST);
+}
+
+int buscar_y_ocupar_bloque_libre_en_bitmap() {
+    for (int i = 0; i < cantidad_total_bloques_swap; i++) {
+        // Consultamos si el bit está en 0 (libre)
+        if (bitarray_test_bit(bitmap_swap, i) == false) {
+            // Lo marco como ocupado (en 1)
+            bitarray_set_bit(bitmap_swap, i);
+            return i; // Devolvemos el índice del bloque libre
+        }
+    }
+    return -1; // Retorna -1 si el SWAP está lleno
+}
+
+void liberar_bloque_swap(int indice_bloque) {
+    if (indice_bloque >= 0 && indice_bloque < cantidad_total_bloques_swap) {
+        // Ponemos el bit nuevamente en 0
+        bitarray_clean_bit(bitmap_swap, indice_bloque);
+    }
+}
+
+void destruir_bitmap_swap() {
+    bitarray_destroy(bitmap_swap);
+    free(bitmap_buffer);
+}
+// ---- FIN SUSPENCION PROCESO ----
 
 // ==========================================
 // OPERACIONES DE MEMORIA (MOCK)
@@ -275,3 +408,4 @@ void mock_obtener_contexto(int32_t pid, int32_t registros_salida[4]) {
     registros_salida[2] = 3;
     registros_salida[3] = 4;
 }
+
