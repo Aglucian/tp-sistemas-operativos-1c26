@@ -1,4 +1,5 @@
 #include "planificacion.h"
+#include "comunicacion.h"
 
 void crear_proceso(char* path, int prioridad) {
     t_pcb* nuevo_proceso = malloc(sizeof(t_pcb));
@@ -39,11 +40,25 @@ void* planificador_corto_plazo(void* args) {
         sem_wait(&sem_cpus_disponibles);
 
         t_pcb* proceso = proximo_proceso_a_ejecutar();
+        t_cpu* cpu = asignar_cpu_libre(proceso);
         cambiar_estado_proceso(proceso, EXEC);
 
         pthread_mutex_lock(&mutex_cola_exec);
         list_add(cola_exec, proceso);
         pthread_mutex_unlock(&mutex_cola_exec);
+
+        t_ejecutar_proceso mensaje = { .pid = proceso->pid };
+        enviar_mensaje(cpu->socket, OPCODE_EXECUTE_PROCESS, &mensaje, sizeof(t_ejecutar_proceso));
+
+        if (aplica_quantum(proceso)) {
+            t_args_quantum* args = malloc(sizeof(t_args_quantum));
+            args->cpu = cpu;
+            args->proceso = proceso;
+
+            pthread_t hilo_quantum;
+            pthread_create(&hilo_quantum, NULL, timer_quantum, args);
+            pthread_detach(hilo_quantum);
+        }
     }
 
     return NULL;
@@ -63,6 +78,15 @@ void encolar_proceso_en_ready(t_pcb* proceso) {
     }
 
     sem_post(&sem_procesos_en_ready);
+}
+
+void devolver_a_ready(t_pcb* proceso) {
+    pthread_mutex_lock(&mutex_cola_exec);
+    list_remove_element(cola_exec, proceso);
+    pthread_mutex_unlock(&mutex_cola_exec);
+
+    cambiar_estado_proceso(proceso, READY);
+    encolar_proceso_en_ready(proceso);
 }
 
 t_pcb* proximo_proceso_a_ejecutar() {
@@ -86,6 +110,48 @@ t_pcb* proximo_proceso_a_ejecutar() {
         pthread_mutex_unlock(&mutex_cola_ready);
     }
 
+    return NULL;
+}
+
+void finalizar_proceso(t_pcb* proceso, char* motivo) {
+    pthread_mutex_lock(&mutex_cola_exec);
+    list_remove_element(cola_exec, proceso);
+    pthread_mutex_unlock(&mutex_cola_exec);
+
+    t_finalizar_proceso mensaje = { .pid = proceso->pid };
+    pthread_mutex_lock(&mutex_kernel_memory);
+    enviar_mensaje(conexion_kernel_memory, OPCODE_FINISH_PROCESS, &mensaje, sizeof(mensaje));
+    pthread_mutex_unlock(&mutex_kernel_memory);
+
+    cambiar_estado_proceso(proceso, EXIT_PROCESS);
+    log_info(logger, "## (%d) finalizó su ejecución con motivo de %s", proceso->pid, motivo);
+
+    free(proceso);
+}
+
+bool aplica_quantum(t_pcb* proceso) {
+    if (strcmp(config_kernel_scheduler.planification_algorithm, "RR") == 0) {
+        return true;
+    } else if (strcmp(config_kernel_scheduler.planification_algorithm, "CMN") == 0) {
+        return strcmp(config_kernel_scheduler.queues_algorithms[proceso->prioridad_actual], "RR") == 0;
+    } else {
+        return false;
+    }
+}
+
+void* timer_quantum(void* args) {
+    t_args_quantum* args_quantum = (t_args_quantum*) args;
+
+    usleep(config_kernel_scheduler.rr_quantum * 1000);
+
+    pthread_mutex_lock(&mutex_cpus);
+    if (args_quantum->cpu->proceso_ejecutando == args_quantum->proceso) {
+        t_interrupcion mensaje = { .tipo = INTERRUPT_QUANTUM };
+        enviar_mensaje(args_quantum->cpu->socket, OPCODE_INTERRUPT, &mensaje, sizeof(mensaje));
+    }
+    pthread_mutex_unlock(&mutex_cpus);
+
+    free(args);
     return NULL;
 }
 

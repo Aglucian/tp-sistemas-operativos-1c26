@@ -4,7 +4,7 @@
 #include <utils/hello.h>
 #include <utils/herramientas.h>
 #include <utils/utilidades.h>
-#include <utils/socket.h>
+#include <utils/comunicacion_utils.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -26,6 +26,5 @@ typedef struct main
 } t_config_kernel_scheduler;
 
 t_config_kernel_scheduler cargar_configuracion(t_config*);
-char* aumentarPuertoEnValor (char* puerto, int valor);
 
 #endif

@@ -1,5 +1,6 @@
 #include "main.h"
 #include "planificacion.h"
+#include "comunicacion.h"
 
 // Logs
 t_log* logger;
@@ -17,6 +18,8 @@ t_list* cola_exec;
 
 t_list** colas_ready_multinivel;
 
+t_list* cpus;
+
 // Semaforos
 pthread_mutex_t mutex_cola_new = PTHREAD_MUTEX_INITIALIZER;
 
@@ -27,6 +30,10 @@ pthread_mutex_t mutex_cola_exec = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_init_procesos = PTHREAD_MUTEX_INITIALIZER;
 
 pthread_mutex_t* mutex_cola_ready_multinivel;
+
+pthread_mutex_t mutex_cpus = PTHREAD_MUTEX_INITIALIZER;
+
+pthread_mutex_t mutex_kernel_memory = PTHREAD_MUTEX_INITIALIZER;
 
 sem_t sem_procesos_en_new;
 
@@ -54,6 +61,7 @@ int main(int argc, char* argv[]) {
     cola_new = list_create();
     cola_ready = list_create();
     cola_exec = list_create();
+    cpus = list_create();
     colas_ready_multinivel = malloc(sizeof(t_list*) * config_kernel_scheduler.queues_quantity);
     mutex_cola_ready_multinivel = malloc(sizeof(pthread_mutex_t) * config_kernel_scheduler.queues_quantity);
     for (int i = 0; i < config_kernel_scheduler.queues_quantity; i++) {
@@ -61,11 +69,18 @@ int main(int argc, char* argv[]) {
         colas_ready_multinivel[i] = list_create();
     }
 
-    conexion_kernel_memory = iniciar_conexion(config_kernel_scheduler.ip_kernel_memory, config_kernel_scheduler.puerto_kernel_memory, logger);
+    //Conexiones
+    conexion_kernel_memory = crear_conexion(config_kernel_scheduler.ip_kernel_memory, config_kernel_scheduler.puerto_kernel_memory, logger);
+    if (conexion_kernel_memory == -1) {
+        log_error(logger, "No se pudo conectar a Kernel Memory. Abortado.");
+        return EXIT_FAILURE;
+    }
+    estrechar_mano_cliente(conexion_kernel_memory, OP_HANDSHAKE_KS, NULL, 0, logger);
+    log_info(logger, "## Conectado a Kernel Memory");
 
     sem_init(&sem_procesos_en_new, 0, 0);
     sem_init(&sem_procesos_en_ready, 0, 0);
-    sem_init(&sem_cpus_disponibles, 0, 2);
+    sem_init(&sem_cpus_disponibles, 0, 0);
     crear_proceso(argv[2], 0);
     crear_proceso("proceso_b", 2);
     crear_proceso("proceso_c", 1);
@@ -73,12 +88,17 @@ int main(int argc, char* argv[]) {
     pthread_t hilo_largo_plazo;
     pthread_create(&hilo_largo_plazo, NULL, planificador_largo_plazo, NULL);
     sleep(2);
+
     pthread_t hilo_corto_plazo;
     pthread_create(&hilo_corto_plazo, NULL, planificador_corto_plazo, NULL);
 
+    pthread_t hilo_servidor_cpu;
+    pthread_create(&hilo_servidor_cpu, NULL, servidor_cpu, NULL);
+
     pthread_join(hilo_largo_plazo, NULL);
     pthread_join(hilo_corto_plazo, NULL);
-    
+    pthread_join(hilo_servidor_cpu, NULL);
+
     return 0;
 }
 
