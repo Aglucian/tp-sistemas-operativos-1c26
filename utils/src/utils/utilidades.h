@@ -7,6 +7,11 @@
 #include <sys/socket.h>   // Funciones y estructuras principales de sockets
 #include <netdb.h>         // Definición de addrinfo y getaddrinfo()
 #include <unistd.h>
+#include <commons/collections/list.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <commons/bitarray.h>
 
 
 int inicializarPuerto(char *puerto);
