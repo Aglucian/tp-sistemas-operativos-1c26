@@ -1,6 +1,40 @@
 #include "main.h"
+#include <signal.h>
 
 t_log* logger = NULL;
+
+// ---------- Globals para el signal handler ----------
+static t_log*        g_logger      = NULL;
+static int           g_socket_km   = -1;
+static int           g_socket_ks   = -1;
+static t_list*       g_lista_ms    = NULL;
+static t_config*     g_config      = NULL;
+static int           g_pid         = -1;
+static t_contexto_cpu g_contexto;
+static int           g_tiene_contexto = 0;
+
+static void _cleanup_y_salir(int signum)
+{
+    if (g_tiene_contexto) {
+        if (g_logger) {
+            log_warning(g_logger, "Senal %d: guardando contexto de PID=%d antes de salir", signum, g_pid);
+        }
+        cpu_guardar_contexto(g_socket_km, g_pid, &g_contexto);
+        cpu_devolver_proceso(g_socket_ks, g_pid, "EXIT");
+    } else if (g_logger) {
+        log_warning(g_logger, "Senal %d recibida. Limpiando y saliendo.", signum);
+    } else {
+        fprintf(stderr, "Senal %d recibida. Limpiando y saliendo.\n", signum);
+    }
+
+    if (g_lista_ms)   ms_destruir_lista(g_lista_ms);
+    if (g_socket_ks >= 0) close(g_socket_ks);
+    if (g_socket_km >= 0) close(g_socket_km);
+    if (g_config)     config_destroy(g_config);
+    if (g_logger)     log_destroy(g_logger);
+
+    _exit(EXIT_SUCCESS);
+}
 
 int main(int argc, char* argv[])
 {
@@ -13,7 +47,21 @@ int main(int argc, char* argv[])
 
     // ---------- Inicializacion ----------
     logger = iniciar_logger("cpu.log", cpu_id);
+    if (logger == NULL) {
+        fprintf(stderr, "Error: no se pudo crear el logger en 'cpu.log'\n");
+        return EXIT_FAILURE;
+    }
+    g_logger = logger;
+    signal(SIGINT,  _cleanup_y_salir);
+    signal(SIGTERM, _cleanup_y_salir);
+
     t_config* config = iniciar_config(archivo_config);
+    if (config == NULL) {
+        log_error(logger, "No se pudo abrir el archivo de configuracion '%s'", archivo_config);
+        log_destroy(logger);
+        return EXIT_FAILURE;
+    }
+    g_config = config;
     t_config_cpu config_cpu = cargar_configuracion(config);
 
     log_info(logger, "CPU %s iniciada correctamente", cpu_id);
@@ -31,6 +79,7 @@ int main(int argc, char* argv[])
         log_destroy(logger);
         return EXIT_FAILURE;
     }
+    g_socket_km = socket_km;
 
     if (cpu_handshake_km(socket_km, cpu_id) != 0) {
         close(socket_km);
@@ -53,6 +102,7 @@ int main(int argc, char* argv[])
         log_destroy(logger);
         return EXIT_FAILURE;
     }
+    g_socket_ks = socket_ks;
 
     if (cpu_handshake_ks(socket_ks, cpu_id) != 0) {
         close(socket_ks);
@@ -64,6 +114,7 @@ int main(int argc, char* argv[])
 
     // ---------- Memory Sticks iniciales ----------
     t_list* lista_ms = list_create();
+    g_lista_ms = lista_ms;
 
     // Procesar NEW_MS_INFO que KM pudo haber enviado al conectarnos
     for (int i = 0; i < 10; i++) {
@@ -95,6 +146,9 @@ int main(int argc, char* argv[])
     // ---------- Bucle principal ----------
     saludar("cpu");
 
+    int errores_consecutivos_km = 0;
+    const int MAX_ERRORES_CONSECUTIVOS = 5;
+
     while (1) {
         // Esperar un PID del Kernel Scheduler
         int pid = cpu_recibir_proceso(socket_ks);
@@ -107,8 +161,19 @@ int main(int argc, char* argv[])
         t_contexto_cpu contexto;
         if (cpu_obtener_contexto(socket_km, pid, &contexto) != 0) {
             log_error(logger, "Error obteniendo contexto para PID=%d", pid);
+            errores_consecutivos_km++;
+            if (errores_consecutivos_km >= MAX_ERRORES_CONSECUTIVOS) {
+                log_error(logger, "%d errores consecutivos obteniendo contexto de KM. Abortando.", MAX_ERRORES_CONSECUTIVOS);
+                break;
+            }
             continue;
         }
+        errores_consecutivos_km = 0;
+
+        // Marcar contexto activo para el signal handler
+        g_pid = pid;
+        g_contexto = contexto;
+        g_tiene_contexto = 1;
 
         log_info(logger, "PID=%d recibido. PC=%d", pid, contexto.pc);
 
@@ -181,10 +246,13 @@ int main(int argc, char* argv[])
             cpu_procesar_nuevo_ms(socket_km, &lista_ms, cpu_id, logger);
         }
 
-        fin_ciclo:;
+        fin_ciclo:
+        g_tiene_contexto = 0;
+        g_pid = -1;
     }
 
     // ---------- Limpieza ----------
+    g_tiene_contexto = 0;
     ms_destruir_lista(lista_ms);
     close(socket_ks);
     close(socket_km);

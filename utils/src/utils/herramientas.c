@@ -17,11 +17,9 @@ t_config* iniciar_config(char* ruta)
 	t_config* nuevo_config = config_create(ruta);
 
 	if (nuevo_config == NULL) {
-    	// ¡No se pudo crear el config!
-    	// Terminemos el programa
-		printf("pincho config");
-		abort();
+		fprintf(stderr, "Error: no se pudo abrir el archivo de configuracion '%s'\n", ruta);
 	}
+
 	return nuevo_config;
 }
 

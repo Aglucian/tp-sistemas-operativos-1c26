@@ -189,12 +189,19 @@ int cpu_check_interrupt(int socket_ks, t_tipo_interrupcion* tipo)
     uint32_t opcode, size;
     void*    payload;
 
-    int bytes = recv(socket_ks, NULL, 0, MSG_PEEK | MSG_DONTWAIT);
+    int bytes;
+    do {
+        bytes = recv(socket_ks, NULL, 0, MSG_PEEK | MSG_DONTWAIT);
+    } while (bytes < 0 && errno == EINTR);
     if (bytes == 0) {
         return -1;
     }
     if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
         return 0;
+    }
+    if (bytes < 0) {
+        log_error(logger, "cpu_check_interrupt: error en peek (errno=%d)", errno);
+        return -1;
     }
 
     if (recibir_mensaje(socket_ks, &opcode, &payload, &size) <= 0) {
@@ -208,6 +215,13 @@ int cpu_check_interrupt(int socket_ks, t_tipo_interrupcion* tipo)
         return 1;
     }
 
+    if (opcode == OPCODE_EXECUTE_PROCESS) {
+        log_warning(logger, "cpu_check_interrupt: OPCODE_EXECUTE_PROCESS recibido mid-ejecucion. Descartando (BUG KS?).");
+    } else if (opcode == OPCODE_WAIT_PROCESS) {
+        log_warning(logger, "cpu_check_interrupt: OPCODE_WAIT_PROCESS recibido mid-ejecucion. Descartando.");
+    } else {
+        log_warning(logger, "cpu_check_interrupt: opcode 0x%04X inesperado mid-ejecucion. Descartando.", opcode);
+    }
     free(payload);
     return 0;
 }
@@ -554,7 +568,10 @@ int cpu_procesar_nuevo_ms(int socket_km, t_list** lista_ms, char* cpu_id, t_log*
     uint32_t opcode, size;
     void*    payload;
 
-    int bytes = recv(socket_km, NULL, 0, MSG_PEEK | MSG_DONTWAIT);
+    int bytes;
+    do {
+        bytes = recv(socket_km, NULL, 0, MSG_PEEK | MSG_DONTWAIT);
+    } while (bytes < 0 && errno == EINTR);
     if (bytes == 0)  return -1;
     if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
 
