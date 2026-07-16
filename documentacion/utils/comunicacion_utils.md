@@ -149,16 +149,16 @@ void* aceptar_clientes(void* parametros_void);
 
 Loop infinito que hace:
 1. `accept()` — espera un cliente
-2. `estrechar_mano_servidor()` — valida el handshake
+2. `handshake_servidor()` — valida el handshake
 3. `pthread_create(manejador)` — dispara un hilo para atender al cliente
 4. `pthread_detach` — el hilo se limpia solo al terminar
 
 No se llama directo normalmente — lo usa `iniciar_servidor`.
 
-### `estrechar_mano_servidor`
+### `handshake_servidor`
 
 ```c
-int estrechar_mano_servidor(int socket_cliente, t_log* logger);
+int handshake_servidor(int socket_cliente, t_log* logger);
 ```
 
 Recibe `recibir_mensaje`, valida que el opcode este en `[0x0001, 0x0006]` (handshakes conocidos). Responde `OP_ACK` o cierra.  
@@ -186,11 +186,11 @@ int buscar_puerto_en_rango(char* ip, char* puerto_desde, char* puerto_hasta, t_l
 Itera desde `puerto_desde` hasta `puerto_hasta` llamando a `crear_conexion`. Se queda con el primero que responde.  
 **Retorna:** fd del primer socket que conecto. `-1` si ningun puerto del rango respondio.
 
-### `estrechar_mano_cliente`
+### `handshake_client`
 
 ```c
-int estrechar_mano_cliente(int socket, uint32_t opcode_handshake,
-                           void* identificacion, uint32_t tamanio_ident, t_log* logger);
+int handshake_client(int socket, uint32_t opcode_handshake,
+                     void* identificacion, uint32_t tamanio_ident, t_log* logger);
 ```
 
 Envia un `enviar_mensaje` con el opcode de handshake y la identificacion del modulo. Espera `OP_ACK` de vuelta.  
@@ -200,7 +200,7 @@ Envia un `enviar_mensaje` con el opcode de handshake y la identificacion del mod
 ```c
 int sock = crear_conexion("127.0.0.1", "8000", logger);
 t_cpu_identificacion ident = { .cpu_id = "CPU_0" };
-if (estrechar_mano_cliente(sock, OP_HANDSHAKE_CPU_KM, &ident, sizeof(ident), logger) == 0) {
+if (handshake_client(sock, OP_HANDSHAKE_CPU_KM, &ident, sizeof(ident), logger) == 0) {
     log_info(logger, "Conectado y handshake OK");
 }
 ```
@@ -247,11 +247,11 @@ El `socket.h` viejo usaba:
 | `crear_servidor(puerto, logger)` | `crear_servidor(puerto, logger)` | Misma firma |
 | `crear_conexion(ip, puerto, logger)` | `crear_conexion(ip, puerto, logger)` | Misma firma |
 | `liberar_conexion(socket)` | `cerrar_conexion(socket)` | Solo cambio de nombre |
-| `handshake_server(fd, logger)` | `estrechar_mano_servidor(fd, logger)` | Protocolo nuevo, no usa 99 |
-| `handshake_cliente(fd, logger)` | `estrechar_mano_cliente(fd, opcode, ident, tam, logger)` | Protocolo nuevo, requiere opcode e identificacion |
+| `handshake_server(fd, logger)` | `handshake_servidor(fd, logger)` | Protocolo nuevo, no usa 99 |
+| `handshake_cliente(fd, logger)` | `handshake_client(fd, opcode, ident, tam, logger)` | Protocolo nuevo, requiere opcode e identificacion |
 | `recibir_operacion(fd)` | `recibir_mensaje(fd, &opcode, &payload, &tamanio)` | Recibe header + payload completo |
 | `iniciar_servidor(...)` con `t_handler` | `iniciar_servidor(...)` con `manejador_conexion_t` | El handler ahora recibe `(int fd, t_log*)` y usa `recibir_mensaje` |
-| `iniciar_conexion(ip, puerto, logger)` | `crear_conexion(ip, puerto, logger)` + `estrechar_mano_cliente(...)` | Se separa conexion de handshake |
+| `iniciar_conexion(ip, puerto, logger)` | `crear_conexion(ip, puerto, logger)` + `handshake_client(...)` | Se separa conexion de handshake |
 | `inicializarPuerto(puerto)` | `crear_servidor(puerto, logger)` | De `utilidades.h`, migrar |
 | `escucharPuerto(puerto)` | `accept()` dentro de `aceptar_clientes()` | De `utilidades.h`, migrar |
 
@@ -266,5 +266,5 @@ Las funciones viejas en `socket.c` **siguen existiendo** como wrappers. Los modu
 Cuando un modulo migre al protocolo nuevo, debe:
 1. Cambiar `#include <utils/socket.h>` por `#include <utils/comunicacion_utils.h>`
 2. Usar `enviar_mensaje` / `recibir_mensaje` en vez de `recibir_operacion`
-3. Usar `estrechar_mano_cliente` / `estrechar_mano_servidor` en vez de los handshakes viejos
+3. Usar `handshake_client` / `handshake_servidor` en vez de los handshakes viejos
 4. Usar `manejador_conexion_t` en vez de `t_handler`

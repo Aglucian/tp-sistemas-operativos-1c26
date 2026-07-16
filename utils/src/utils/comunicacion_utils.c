@@ -163,7 +163,7 @@ void* bucle_aceptar_clientes(void* parametros_void)
 
         log_info(logger, "Nueva conexion de %s aceptada (FD=%d)", tipo_conexion, *socket_cliente);
 
-        if (estrechar_mano_servidor(*socket_cliente, logger) != 0) {
+        if (handshake_servidor(*socket_cliente, logger) != 0) {
             log_error(logger, "Handshake fallido con %s, cerrando conexion", tipo_conexion);
             close(*socket_cliente);
             free(socket_cliente);
@@ -178,7 +178,7 @@ void* bucle_aceptar_clientes(void* parametros_void)
     return NULL;
 }
 
-int estrechar_mano_servidor(int socket_cliente, t_log* logger)
+int handshake_servidor(int socket_cliente, t_log* logger)
 {
     uint32_t opcode, tamanio;
     void*    payload;
@@ -267,8 +267,8 @@ int buscar_puerto_en_rango(char* ip, char* puerto_desde, char* puerto_hasta, t_l
     return -1;
 }
 
-int estrechar_mano_cliente(int socket, uint32_t opcode_handshake,
-                           void* identificacion, uint32_t tamanio_ident, t_log* logger)
+int handshake_client(int socket, uint32_t opcode_handshake,
+                     void* identificacion, uint32_t tamanio_ident, t_log* logger)
 {
     if (enviar_mensaje(socket, opcode_handshake, identificacion, tamanio_ident) <= 0) {
         log_error(logger, "Error enviando handshake");

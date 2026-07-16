@@ -68,7 +68,7 @@ int  crear_servidor(char* puerto, t_log* logger);
 void lanzar_servidor(char* puerto, char* tipo_conexion, t_log* logger,
                      pthread_t* hilo, manejador_conexion_t manejador);
 void* bucle_aceptar_clientes(void* parametros_void);
-int  estrechar_mano_servidor(int socket_cliente, t_log* logger);
+int  handshake_servidor(int socket_cliente, t_log* logger);
 
 // =============================================================================
 //  Cliente
@@ -76,8 +76,8 @@ int  estrechar_mano_servidor(int socket_cliente, t_log* logger);
 
 int crear_conexion(char* ip, char* puerto, t_log* logger);
 int buscar_puerto_en_rango(char* ip, char* puerto_desde, char* puerto_hasta, t_log* logger);
-int estrechar_mano_cliente(int socket, uint32_t opcode_handshake,
-                           void* identificacion, uint32_t tamanio_ident, t_log* logger);
+int handshake_client(int socket, uint32_t opcode_handshake,
+                     void* identificacion, uint32_t tamanio_ident, t_log* logger);
 
 // =============================================================================
 //  Utilidades
