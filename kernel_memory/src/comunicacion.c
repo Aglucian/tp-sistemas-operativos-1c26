@@ -52,7 +52,7 @@ void atender_peticion_kernel_scheduler(int cod_op, int socket, t_log* logger) {
             break;
         }
 
-        case ELIMINAR_SEGMENTO: {
+        case ELIMINAR_SEGMENTO: { //necesitamos: PID + ID del segmento a eliminar
             atender_eliminacion_segmento(socket);
             break;
         }
@@ -68,6 +68,14 @@ void atender_peticion_kernel_scheduler(int cod_op, int socket, t_log* logger) {
             }
 
             break;
+        }
+
+        case LEER_DATOS:{ //necesitamos: PID + dirección lógica + tamaño
+            atender_lectura_datos(socket);
+        }
+
+        case ESCRIBIR_DATOS: { //necesitamos: PID + dirección lógica + tamaño + bytes
+            atender_escrituta_datos(socket);
         }
 
         default:

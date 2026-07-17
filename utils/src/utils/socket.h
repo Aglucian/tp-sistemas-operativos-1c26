@@ -41,7 +41,9 @@ typedef enum {
     CREAR_PROCESO,
     CREAR_SEGMENTO,
     CPU_DESALOJADAS,
-    ELIMINAR_SEGMENTO
+    ELIMINAR_SEGMENTO,
+    LEER_DATOS,
+    ESCRIBIR_DATOS
 } op_code;
 
 int crear_servidor(char*, t_log*);

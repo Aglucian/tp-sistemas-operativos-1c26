@@ -55,6 +55,12 @@ typedef struct {
     uint32_t tamanio;
 } t_hueco;
 
+typedef enum {
+    MEMORIA_LEIDA,
+    MEMORIA_ESCRITA,
+    ERROR_MEMORIA
+} t_resultado_memoria;
+
 t_proceso_memoria* crear_proceso_memoria(int pid, const char* path_relativo);
 bool registrar_proceso(int pid, const char* path_relativo);
 bool existe_proceso(int pid);
@@ -85,6 +91,9 @@ bool mover_segmento(t_segmento* segmento,uint32_t nueva_base);
 void actualizar_huecos_post_compactacion(uint32_t primera_base_libre);
 bool compactar_memoria(void);
 
+bool traducir_direccion_logica(int pid,uint32_t direccion_logica,uint32_t tamanio,uint32_t* direccion_fisica);
+void atender_lectura_datos(int socket);
+void atender_escritura_datos(int socket);
 
 t_list* obtener_lista_instrucciones(char* path_relativo);
 int mock_obtener_espacio_libre(void);

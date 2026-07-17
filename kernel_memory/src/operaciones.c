@@ -770,8 +770,178 @@ bool compactar_memoria(void) {
     return true;
 }
 
+// LECTURA Y ESCRITURA DE DATOS
 
+bool traducir_direccion_logica(int pid,uint32_t direccion_logica,uint32_t tamanio,uint32_t* direccion_fisica) {
+    if (tamanio == 0) {
+        return false;
+    }
 
+    uint32_t numero_segmento = direccion_logica / config_kernel_memory.segment_max_size;
+
+    uint32_t desplazamiento = direccion_logica % config_kernel_memory.segment_max_size;
+
+    pthread_mutex_lock(&mutex_procesos);
+
+    t_proceso_memoria* proceso = buscar_proceso_por_pid(pid);
+
+    if (proceso == NULL) {
+        pthread_mutex_unlock(&mutex_procesos);
+
+        log_error(logger,"No existe el proceso PID %d",pid);
+
+        return false;
+    }
+
+    t_segmento* segmento = buscar_segmento_por_id(proceso,(int) numero_segmento);
+
+    if (segmento == NULL) {
+        pthread_mutex_unlock(&mutex_procesos);
+
+        log_error(logger,"PID %d - No existe el segmento %u",pid,numero_segmento);
+
+        return false;
+    }
+
+    //verificamos que no se pase del limite
+    if (desplazamiento > segmento->tamanio || tamanio > segmento->tamanio - desplazamiento) {
+
+        pthread_mutex_unlock(&mutex_procesos);
+
+        log_error(logger,"PID %d - Acceso fuera de límite en segmento %u",pid,numero_segmento);
+
+        return false;
+    }
+
+    *direccion_fisica = segmento->base + desplazamiento;
+
+    pthread_mutex_unlock(&mutex_procesos);
+
+    return true;
+}
+
+void atender_lectura_datos(int socket) {
+    int32_t pid;
+    uint32_t direccion_logica;
+    uint32_t tamanio;
+
+    if (recv(socket,&pid,sizeof(int32_t),MSG_WAITALL) <= 0 ||
+        recv(socket,&direccion_logica,sizeof(uint32_t),MSG_WAITALL) <= 0 ||
+        recv(socket,&tamanio,sizeof(uint32_t),MSG_WAITALL) <= 0) {
+
+        log_error(logger,"No se pudieron recibir los datos de lectura");
+
+        return;
+    }
+
+    pthread_mutex_lock(&mutex_operaciones_memoria);
+
+    uint32_t direccion_fisica;
+
+    bool traduccion_exitosa = traducir_direccion_logica(pid,direccion_logica,tamanio,&direccion_fisica);
+
+    if (!traduccion_exitosa) {
+        pthread_mutex_unlock(&mutex_operaciones_memoria);
+
+        t_resultado_memoria resultado = ERROR_MEMORIA;
+
+        send(socket,&resultado,sizeof(t_resultado_memoria),0);
+
+        return;
+    }
+
+    void* datos = leer_memoria_global(direccion_fisica,tamanio);
+
+    pthread_mutex_unlock(&mutex_operaciones_memoria);
+
+    if (datos == NULL) {
+        t_resultado_memoria resultado = ERROR_MEMORIA;
+
+        send(socket,&resultado,sizeof(t_resultado_memoria),0);
+
+        return;
+    }
+
+    t_resultado_memoria resultado = MEMORIA_LEIDA;
+
+    send(socket,&resultado,sizeof(t_resultado_memoria),0);
+
+    send(socket,&tamanio,sizeof(uint32_t),0);
+
+    enviar_todo(socket,datos,tamanio);
+
+    log_info(logger,"## PID: %d - Lectura - Dir. Física: %u - Tamaño: %u",
+        pid,
+        direccion_fisica,
+        tamanio
+    );
+
+    free(datos);
+}
+
+void atender_escritura_datos(int socket) {
+    int32_t pid;
+    uint32_t direccion_logica;
+    uint32_t tamanio;
+
+    if (recv(socket,&pid,sizeof(int32_t),MSG_WAITALL) <= 0 ||
+        recv(socket,&direccion_logica,sizeof(uint32_t),MSG_WAITALL) <= 0 ||
+        recv(socket,&tamanio,sizeof(uint32_t),MSG_WAITALL) <= 0 ||
+        tamanio == 0) {
+
+        log_error(logger,"No se pudieron recibir los datos de escritura");
+
+        return;
+    }
+
+    void* datos = malloc(tamanio);
+
+    if (datos == NULL) {
+        t_resultado_memoria resultado = ERROR_MEMORIA;
+
+        send(socket,&resultado,sizeof(t_resultado_memoria),0);
+
+        return;
+    }
+
+    if (!recibir_todo(socket,datos,tamanio)) {
+
+        log_error(logger,"No se pudieron recibir los bytes a escribir");
+
+        free(datos);
+        return;
+    }
+
+    pthread_mutex_lock(&mutex_operaciones_memoria);
+
+    uint32_t direccion_fisica;
+
+    bool traduccion_exitosa = traducir_direccion_logica(pid,direccion_logica,tamanio,&direccion_fisica);
+
+    bool escritura_exitosa = false;
+
+    if (traduccion_exitosa) {
+        escritura_exitosa = escribir_memoria_global(direccion_fisica,datos,tamanio);
+    }
+
+    pthread_mutex_unlock(&mutex_operaciones_memoria);
+
+    free(datos);
+
+    t_resultado_memoria resultado = escritura_exitosa ? MEMORIA_ESCRITA : ERROR_MEMORIA;
+
+    send(socket,&resultado,sizeof(t_resultado_memoria),0);
+
+    if (escritura_exitosa) {
+        log_info(logger,"## PID: %d - Escritura - Dir. Física: %u - Tamaño: %u",
+            pid,
+            direccion_fisica,
+            tamanio
+        );
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////////////////
 char* obtener_instruccion_por_pc(int32_t pid, int32_t pc) {
     log_info(logger, "## PID: %d - Obtener instrucción - PC: %d", pid, pc);
 
