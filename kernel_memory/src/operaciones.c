@@ -280,16 +280,13 @@ void compactar_memoria(t_list* todos_los_procesos) {
 t_resultado_proceso suspender_proceso(int pid) {
     t_proceso_memoria* proceso = buscar_proceso_por_pid(pid);
     
-    // Obtenemos el tamaño de bloque configurado para el SWAP
-    uint32_t tamano_bloque = obtener_tamano_bloque_swap(); // TODO : Se lo tengo que pedir a SWAP
-    
     // Lista para guardar dónde quedó cada segmento
     t_list* tabla_segmentos_suspendidos = list_create();
 
     for (int i = 0; i < list_size(proceso->contexto->tabla_segmentos); i++) {
         t_segmento* seg = list_get(proceso->contexto->tabla_segmentos, i);
         
-        int bloques_necesarios = ceil((double)seg->tamanio / tamano_bloque);
+        int bloques_necesarios = ceil((double)seg->tamanio / tamanio_bloque_swap);
         
         t_segmento_suspendido* seg_susp = malloc(sizeof(t_segmento_suspendido));
         seg_susp->id_segmento = seg->id_segmento;
@@ -303,7 +300,7 @@ t_resultado_proceso suspender_proceso(int pid) {
             int nro_bloque_libre = buscar_y_ocupar_bloque_libre_en_bitmap();
             list_add(seg_susp->bloques_swap_asignados, (void*)(intptr_t)nro_bloque_libre);
             
-            uint32_t bytes_a_leer = (bytes_restantes > tamano_bloque) ? tamano_bloque : bytes_restantes;
+            uint32_t bytes_a_leer = (bytes_restantes > tamanio_bloque_swap) ? tamanio_bloque_swap : bytes_restantes;
             
             // Leemos de los Memory Sticks
             void* buffer_bloque = leer_memoria_fisica(seg->base + offset, bytes_a_leer);
@@ -326,8 +323,8 @@ t_resultado_proceso suspender_proceso(int pid) {
     return PROCESO_SUSPENDIDO;
 }
 
-void inicializar_bitmap_swap(uint32_t tamano_total_swap, uint32_t tamano_bloque) {
-    cantidad_total_bloques_swap = tamano_total_swap / tamano_bloque;
+void inicializar_bitmap_swap(uint32_t tamano_total_swap, uint32_t tamanio_bloque_swap) {
+    cantidad_total_bloques_swap = tamano_total_swap / tamanio_bloque_swap;
     
     // Calculamos cuántos bytes de memoria necesitamos para representar esos bits
     // dividido 8 para pasarlo a bytes. Redondeamos para arriba
@@ -366,6 +363,155 @@ void destruir_bitmap_swap() {
     free(bitmap_buffer);
 }
 // ---- FIN SUSPENCION PROCESO ----
+
+// ---- DES-SUSPENSION DE PROCESOS ----
+t_resultado_proceso des_suspender_proceso(int pid) {
+    t_proceso_memoria* proceso = buscar_proceso_por_pid(pid);
+    
+    // Creamos la nueva tabla de segmentos que volverá a tener t_segmento
+    t_list* tabla_segmentos_restaurados = list_create();
+
+    // Iteramos sobre la tabla actual (que ahora tiene t_segmento_suspendido)
+    for (int i = 0; i < list_size(proceso->contexto->tabla_segmentos); i++) {
+        t_segmento_suspendido* seg_susp = list_get(proceso->contexto->tabla_segmentos, i);
+        
+        // 1. Buscamos un hueco libre en la Memoria Principal usando Best/Worst Fit
+        // El Scheduler solo debería des-suspender si validó que hay espacio sin compactar
+        t_hueco* hueco = seleccionar_hueco(seg_susp->tamanio);
+        
+        // 2. Armamos el segmento real para RAM
+        t_segmento* nuevo_seg = malloc(sizeof(t_segmento));
+        nuevo_seg->id_segmento = seg_susp->id_segmento;
+        nuevo_seg->tamanio = seg_susp->tamanio;
+        nuevo_seg->base = hueco->base; 
+        
+        // TODO: Tenés que actualizar el t_hueco (restarle el tamaño ocupado o borrarlo si se llenó)
+        // actualizar_espacio_hueco(hueco, seg_susp->tamanio); 
+
+        uint32_t bytes_restantes = seg_susp->tamanio;
+        uint32_t offset = 0;
+
+        // 3. Traemos los datos desde SWAP bloque por bloque
+        for (int b = 0; b < list_size(seg_susp->bloques_swap_asignados); b++) {
+            // Recuperamos el número de bloque
+            int nro_bloque = (int)(intptr_t)list_get(seg_susp->bloques_swap_asignados, b);
+            
+            uint32_t bytes_a_leer = (bytes_restantes > tamanio_bloque_swap) ? tamanio_bloque_swap : bytes_restantes;
+            
+            // Leemos del módulo SWAP (Petición de red)
+            void* buffer_bloque = leer_bloque_de_swap(nro_bloque); 
+            
+            // Escribimos en los Memory Sticks (RAM)
+            escribir_memoria_fisica(nuevo_seg->base + offset, buffer_bloque, bytes_a_leer); 
+            
+            // ¡MUY IMPORTANTE! Marcamos el bloque como libre en tu Bitmap
+            liberar_bloque_en_bitmap(nro_bloque);
+            
+            free(buffer_bloque);
+            offset += bytes_a_leer;
+            bytes_restantes -= bytes_a_leer;
+        }
+        
+        // Agregamos el segmento ya restaurado a la lista nueva
+        list_add(tabla_segmentos_restaurados, nuevo_seg);
+
+        // Limpiamos la basura administrativa del segmento suspendido
+        list_destroy(seg_susp->bloques_swap_asignados);
+        free(seg_susp);
+    }
+    
+    // Destruimos la tabla vieja y la pisamos con la restaurada
+    list_destroy(proceso->contexto->tabla_segmentos);
+    proceso->contexto->tabla_segmentos = tabla_segmentos_restaurados;
+    
+    return PROCESO_DES_SUSPENDIDO;
+}
+
+void* leer_bloque_de_swap(int nro_bloque) {
+    int cod_op = LEER_BLOQUE; // TODO: HAY QUE HACER UN ENUM
+    
+    // Bloqueamos el mutex ANTES de empezar a enviar cualquier byte por el socket
+    pthread_mutex_lock(&mutex_comunicacion_swap);
+    
+    // Enviamos la petición completa
+    send(swap_conexion_fd, &cod_op, sizeof(int), 0);
+    send(swap_conexion_fd, &nro_bloque, sizeof(int), 0);
+    
+    // Reservamos la memoria
+    void* buffer_bloque = malloc(tamanio_bloque_swap);
+    
+    // Esperamos la respuesta
+    ssize_t bytes_recibidos = recv(swap_conexion_fd, buffer_bloque, tamanio_bloque_swap, MSG_WAITALL);
+    
+    if (bytes_recibidos <= 0) {
+        log_error(logger, "Error al recibir el bloque %d desde SWAP. Se desconectó o falló la red.", nro_bloque);
+        free(buffer_bloque);
+        
+        // ¡CRÍTICO! Liberamos el semáforo antes de abortar por error
+        pthread_mutex_unlock(&mutex_comunicacion_swap);
+        return NULL; 
+    }
+    
+    // La transacción terminó con éxito, liberamos el semáforo para que otro hilo pueda usar el socket
+    pthread_mutex_unlock(&mutex_comunicacion_swap);
+    
+    log_info(logger, "Bloque %d leído correctamente desde SWAP", nro_bloque);
+    
+    return buffer_bloque;
+}
+
+// Necesitarás otro semáforo distinto al del SWAP para los Memory Sticks
+// pthread_mutex_t mutex_comunicacion_ms;
+
+void escribir_memoria_fisica(int pid, uint32_t dir_fisica, void* buffer, uint32_t tamanio) {
+    log_info(logger, "## PID: %d - Escritura - Dir. Física: %d - Tamaño: %d", pid, dir_fisica, tamanio);
+
+    // Socket del Memory Stick correspondiente
+    int socket_ms = buscar_socket_memory_stick(dir_fisica);  // TODO
+    
+    // El código de operación que hayas definido en tu enum para el MS
+    int cod_op = ESCRIBIR_MEMORIA;
+
+    // Protegemos el envío por red
+    pthread_mutex_lock(&mutex_comunicacion_ms); //Puede ir mutex_memory_sticks???
+
+    // 2. Enviamos el código de operación
+    send(socket_ms, &cod_op, sizeof(int), 0);
+
+    // 3. Enviamos los metadatos: a partir de qué byte físico escribir y cuánto ocupa
+    send(socket_ms, &dir_fisica, sizeof(uint32_t), 0);
+    send(socket_ms, &tamanio, sizeof(uint32_t), 0);
+
+    // 4. Enviamos el contenido crudo (el payload)
+    send(socket_ms, buffer, tamanio, 0);
+
+    // 5. Esperamos la confirmación (el módulo Memory Stick debería devolverte un OK)
+    int confirmacion = 0;
+    ssize_t bytes = recv(socket_ms, &confirmacion, sizeof(int), MSG_WAITALL);
+
+    pthread_mutex_unlock(&mutex_comunicacion_ms); // LO mismo que comentario de arriba
+
+    if (bytes <= 0 || confirmacion != 1) { // Asumiendo que 1 significa OK en tu diseño
+        log_error(logger, "Fallo al escribir en la dirección física %d (MS desconectado o error)", dir_fisica);
+    }
+}
+
+void liberar_bloque_en_bitmap(int nro_bloque) {
+    // 1. Bloqueamos el semáforo antes de tocar la estructura compartida
+    pthread_mutex_lock(&mutex_bitmap_swap);
+    
+    // 2. Usamos la función de las commons para poner el bit en 0 (libre)
+    bitarray_clean_bit(bitmap_swap, nro_bloque);
+    
+    // 3. Liberamos el semáforo para que otros hilos puedan operar
+    pthread_mutex_unlock(&mutex_bitmap_swap);
+    
+    // Logueamos la acción
+    log_info(logger, "Bloque %d liberado en el Bitmap de SWAP", nro_bloque);
+}
+
+// ---- FIN DES-SUSPENSION DE PROCESOS ----
+
 
 // ==========================================
 // OPERACIONES DE MEMORIA (MOCK)

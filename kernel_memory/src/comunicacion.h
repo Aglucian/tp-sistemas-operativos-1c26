@@ -4,7 +4,8 @@
 // #include "operaciones_memoria.h" 
 #include <stdio.h>
 #include <stdlib.h>
-#include "utils.h"
+#include "utils.h" // Utils general
+#include <utils.h> // Utils kernel memory
 
 
 extern t_log* logger;

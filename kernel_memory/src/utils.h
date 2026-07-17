@@ -44,7 +44,26 @@ typedef struct {
 
 t_config_kernel_memory cargar_configuracion_memory(t_config* config);
 t_config_kernel_memory config_kernel_memory;
+
+int swap_conexion_fd;
+
+uint32_t tamanio_swap_total;
+uint32_t tamanio_bloque_swap;
+
 t_config * aConfig;
 t_log *logger;
 
+int cpu_fd;
+
+t_list* memory_sticks;
+t_list* huecos_libres;
+t_list* procesos;
+
+uint32_t tamanio_memoria_total;
+
+pthread_mutex_t mutex_memory_sticks;
+pthread_mutex_t mutex_huecos;
+pthread_mutex_t mutex_procesos;
+pthread_mutex_t mutex_comunicacion_swap;
+pthread_mutex_t mutex_bitmap_swap
 #endif

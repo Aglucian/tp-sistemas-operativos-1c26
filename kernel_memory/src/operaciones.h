@@ -1,7 +1,8 @@
 #ifndef OPERACIONES_MEMORIA_H_
 #define OPERACIONES_MEMORIA_H_
 
-#include "utils/utilidades.h"
+#include "utils/utilidades.h" //Utils general
+#include <utils.h> // Utils kernel memory
 
 extern t_log* logger;
 extern t_config* aConfig;
@@ -50,7 +51,8 @@ typedef enum {
 } t_resultado_segmento;
 
 typedef enum{
-    PROCESO_SUSPENDIDO = 4
+    PROCESO_SUSPENDIDO = 4,
+    PROCESO_DES_SUSPENDIDO = 5
 }t_resultado_proceso;
 
 typedef struct {
