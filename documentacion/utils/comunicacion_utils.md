@@ -268,3 +268,34 @@ Cuando un modulo migre al protocolo nuevo, debe:
 2. Usar `enviar_mensaje` / `recibir_mensaje` en vez de `recibir_operacion`
 3. Usar `handshake_client` / `handshake_servidor` en vez de los handshakes viejos
 4. Usar `manejador_conexion_t` en vez de `t_handler`
+
+---
+
+## 9. Cambio de comportamiento de `iniciar_config`
+
+`utils/src/utils/herramientas.c::iniciar_config` cambió su comportamiento:
+
+- **Antes**: hacía `abort()` con `printf("pincho config")` si el archivo no existía.
+- **Ahora**: retorna `NULL` y loguea a `stderr`. Los callers deben validar el retorno.
+
+Este cambio es retrocompatible a nivel binario (la firma no cambió: `t_config* iniciar_config(char*)`). Pero los callers que asumían que la función nunca retorna NULL ahora pueden recibir NULL y deben manejarlo.
+
+### Modulos que deben validar el retorno
+
+| Modulo | Estado |
+|---|---|
+| `cpu/src/main.c` | ✅ Actualizado |
+| `kernel_memory/src/main.c` | ⏳ Pendiente |
+| `kernel_scheduler/src/main.c` | ⏳ Pendiente |
+| `memory_stick/src/main.c` | ⏳ Pendiente |
+| `swap/src/main.c` | ⏳ Pendiente |
+| `io/src/main.c` | ⏳ Pendiente |
+
+### Patron de uso correcto
+
+```c
+t_config* config = iniciar_config(ruta);
+if (config == NULL) {
+    // Manejar error: loguear, abortar, etc.
+}
+```

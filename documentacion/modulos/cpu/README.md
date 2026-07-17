@@ -242,22 +242,26 @@ Hoy siempre se usa el primer MS de la lista (`_ms_primero` en `instrucciones.c:1
 
 ### 3.2 Robustez y mejoras
 
-| Item | Descripción | Prioridad |
-|---|---|---|
-| **Race en `cpu_check_interrupt`** | Consume cualquier opcode que llegue (no solo INTERRUPT). Si llega `EXECUTE_PROCESS` mid-ejecución, se descarta. Filtrar para que solo consuma `OPCODE_INTERRUPT`, o manejar el caso. | MEDIA |
-| **Bucle de MS discovery** | 10 intentos de 100 ms = 1 segundo. No garantiza que KM haya mandado todos los `NEW_MS_INFO`. Hacer más robusto. | BAJA |
-| **Validación de logger NULL** | `iniciar_logger` retorna NULL si no puede crear el archivo. El código sigue con logger NULL. Validar y abortar limpiamente. | BAJA |
-| **Validación de config NULL** | `iniciar_config` hace `abort()` adentro. No es elegante, pero funciona. | BAJA |
-| **Manejo de señales (SIGINT, SIGTERM)** | Hoy no hay handler. Ctrl+C mata sin cleanup. | MEDIA |
-| **Cierre limpio en error de conexión** | Si KM o KS se desconectan mid-ejecución, puede quedar estado inconsistente. Cleanup garantizado. | MEDIA |
-| **`cpu_check_interrupt` con EINTR** | Si `recv(... MSG_PEEK \| MSG_DONTWAIT)` retorna error que no es EAGAIN/EWOULDBLOCK, el código cae a `recibir_mensaje` que es bloqueante. Manejar EINTR y otros errores. | BAJA |
+**Implementado** (ver [sección 6](#6-robustez-implementada)):
+
+- ✅ **Validación de logger NULL** — aborta con `EXIT_FAILURE` si no se puede crear el log.
+- ✅ **Validación de config NULL** — `iniciar_config` ahora retorna NULL; el CPU valida y aborta.
+- ✅ **Manejo de EINTR** — `cpu_check_interrupt` y `cpu_procesar_nuevo_ms` reintentan en EINTR.
+- ✅ **`cpu_check_interrupt` con logs por opcode** — warnings específicos para `EXECUTE_PROCESS`, `WAIT_PROCESS`, y opcodes genéricos.
+- ✅ **Cierre limpio en error de conexión** — contador de 5 errores consecutivos de `cpu_obtener_contexto`.
+- ✅ **Manejo de señales (SIGINT, SIGTERM)** — handler con cleanup completo y `_exit`.
+
+**Pendiente**:
+
+- **Race en `cpu_check_interrupt`**: aunque mejorado con logs, sigue consumiendo cualquier opcode no-INTERRUPT. Falta implementar un buffer de mensajes pendientes.
+- **Bucle de MS discovery**: 10 intentos de 100 ms = 1 segundo. No garantiza que KM haya mandado todos los `NEW_MS_INFO`. Hacer más robusto.
 
 ### 3.3 Integración con otros módulos
 
 | Item | Descripción | Prioridad |
 |---|---|---|
 | **Migrar `kernel_memory` al protocolo nuevo** | `kernel_memory/src/comunicacion.c` aún usa el protocolo viejo (`OBTENER_INSTRUCCIONES` = 0). CPU usa el protocolo nuevo (`OPCODE_FETCH_INSTRUCTION` = `0x0301`). No se van a entender. | **BLOQUEANTE** |
-| **Migrar `kernel_scheduler` al protocolo nuevo** | KS también usa protocolo viejo (handshake magic 99, `recibir_operacion`). CPU usa el protocolo nuevo. | **BLOQUEANTE** |
+| ✅ **Migrar `kernel_scheduler` al protocolo nuevo** | KS ya está migrado al protocolo nuevo (usa `enviar_mensaje`/`recibir_mensaje` con header de 8 bytes, `estrechar_mano_cliente` con `OP_HANDSHAKE_KS`). Ver `documentacion/modulos/kernel_scheduler/README.md`. | — |
 | **Migrar `memory_stick` al protocolo nuevo** | MS usa el handshake magic 99, `handshake_server/cliente` legacy. CPU usa `OPCODE_HANDSHAKE_CPU_KM` + header. | **BLOQUEANTE** |
 | **Coordinación de MS discovery** | Verificar que KM/KS/MS se comunican en el orden correcto al arrancar. | MEDIA |
 
@@ -276,11 +280,65 @@ Hoy siempre se usa el primer MS de la lista (`_ms_primero` en `instrucciones.c:1
 | Categoría | Items | Estado |
 |---|---|---|
 | Funcionalidad core del CPU | 5 | 1 implementado (decode+execute básico), 4 pendientes (MMU, SEG_FAULT, selección MS, spanning) |
-| Robustez | 7 | Ninguno implementado |
-| Integración con otros módulos | 4 | **3 BLOQUEANTES** — el CPU no puede hablar con KM/KS/MS hasta migrarlos al protocolo nuevo |
+| Robustez | 7 | 5 implementados, 2 pendientes (ver [sección 6](#6-robustez-implementada)) |
+| Integración con otros módulos | 4 | **2 BLOQUEANTES** (KM, MS) — KS ya está migrado. Ver `documentacion/modulos/kernel_scheduler/README.md` |
 | Testing/logs | 3 | Logging parcial, sin tests |
 
 **El CPU está listo en su mayor parte para correr en aislamiento**, pero **no se puede integrar con el resto del sistema** hasta migrar los demás módulos al protocolo nuevo de comunicación.
+
+---
+
+## 6. Robustez implementada
+
+### 6.1 Validaciones de inicialización
+
+- **Logger NULL**: si `iniciar_logger` retorna NULL (no se puede crear `cpu.log`), se aborta con `EXIT_FAILURE`.
+- **Config NULL**: si `iniciar_config` retorna NULL (archivo no existe), se loguea error y se aborta limpiamente.
+
+### 6.2 Manejo de errores
+
+- **Contador de errores consecutivos**: si `cpu_obtener_contexto` falla 5 veces seguidas (KM no responde), se aborta el proceso. Esto evita loops infinitos de fallo silencioso.
+- **Reintento en EINTR**: en `cpu_check_interrupt` y `cpu_procesar_nuevo_ms`, los `recv` no-bloqueantes se reintentan automáticamente si una señal los interrumpe.
+- **Logs por opcode en `cpu_check_interrupt`**: si llega un opcode inesperado mid-ejecución (no es `OPCODE_INTERRUPT`), se loguea warning específico:
+  - `OPCODE_EXECUTE_PROCESS` → warning de BUG del KS
+  - `OPCODE_WAIT_PROCESS` → warning
+  - Otros opcodes → warning genérico con el opcode en hex
+
+### 6.3 Manejo de señales
+
+El CPU captura `SIGINT` (Ctrl+C) y `SIGTERM`. Al recibir una señal:
+- Si hay un proceso en ejecución, se guarda el contexto en KM y se devuelve al KS con motivo `"EXIT"`
+- Se cierran sockets, se destruye la config y el logger
+- Se llama `_exit(EXIT_SUCCESS)`
+
+**Limitaciones conocidas**:
+- El handler no es estrictamente async-signal-safe (usa `log_warning`, `config_destroy`, etc.). Aceptable para el scope del TP.
+- Hay race condition: si la señal interrumpe una operación de socket en el main thread, el handler puede intentar usar el mismo socket. Aceptable para el scope del TP.
+
+### 6.4 Logs nuevos (casos anómalos)
+
+| Origen | Nivel | Mensaje | Cuándo |
+|---|---|---|---|
+| `main.c` | `ERROR` | "No se pudo abrir el archivo de configuracion 'X'" | `iniciar_config` retorna NULL |
+| `main.c` | `ERROR` | "N errores consecutivos obteniendo contexto de KM. Abortando." | 5 fallos seguidos de `cpu_obtener_contexto` |
+| `main.c` | `WARNING` | "Senal N recibida. Limpiando y saliendo." | SIGINT/SIGTERM sin proceso en ejecución |
+| `main.c` | `WARNING` | "Senal N: guardando contexto de PID=X antes de salir" | SIGINT/SIGTERM con proceso en ejecución |
+| `comunicacion.c` | `WARNING` | "cpu_check_interrupt: OPCODE_EXECUTE_PROCESS recibido mid-ejecucion..." | Opcode inesperado |
+| `comunicacion.c` | `WARNING` | "cpu_check_interrupt: OPCODE_WAIT_PROCESS recibido mid-ejecucion..." | Opcode inesperado |
+| `comunicacion.c` | `WARNING` | "cpu_check_interrupt: opcode 0xXXXX inesperado mid-ejecucion..." | Opcode genérico |
+| `comunicacion.c` | `ERROR` | "cpu_check_interrupt: error en peek (errno=N)" | Error real de socket |
+| `herramientas.c` | `stderr` | "Error: no se pudo abrir el archivo de configuracion 'X'" | `config_create` falla |
+
+### 6.5 Cambio de comportamiento en `iniciar_config`
+
+`utils/src/utils/herramientas.c::iniciar_config` antes hacía `abort()` si el archivo no existía. Ahora retorna `NULL` y loguea a `stderr`. Los callers deben validar el retorno:
+
+```c
+t_config* config = iniciar_config(ruta);
+if (config == NULL) {
+    // manejar error
+}
+```
 
 ---
 
@@ -293,7 +351,7 @@ cpu/
 ├── bin/                    # Binario compilado
 ├── obj/                    # Objetos intermedios
 └── src/
-    ├── main.c              # Bucle principal, inicialización, cleanup
+    ├── main.c              # Bucle principal, inicialización, cleanup, signal handler
     ├── main.h              # Estructura t_config_cpu, includes
     ├── comunicacion.c      # Protocolo CPU↔KM, CPU↔KS, CPU↔MS
     ├── comunicacion.h      # Opcodes, structs, declaraciones

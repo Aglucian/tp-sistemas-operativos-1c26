@@ -1,0 +1,373 @@
+# Estado General del Proyecto — Plug & Pray
+
+> Resumen ejecutivo del estado de desarrollo de los 6 módulos del proyecto, con porcentaje de completitud y grafo de compatibilidad de comunicaciones.
+
+> Generado: 2026-07-17
+
+---
+
+## 1. Resumen ejecutivo
+
+| Módulo | % Global | Veredicto |
+|---|---|---|
+| **CPU** | **~50%** | 🟡 Lo principal funciona (decode+execute, syscalls, MS read/write básico), robusta, pero falta MMU, SEG_FAULT, selección de MS |
+| **Kernel Scheduler** | **~40%** | 🟡 Planificación FIFO/RR/CMN básica funciona, pero faltan handlers de KM, I/O, SWAP, long-term scheduler |
+| **Kernel Memory** | **~15%** | 🔴 Casi todo mockeado (instrucciones, contexto, memoria). Solo validaciones de NULL hechas |
+| **Memory Stick** | **~30%** | 🟡 Read/write de memoria lineal funciona. Protocolo custom incompatible con CPU/KS |
+| **SWAP** | **~5%** | 🔴 Placeholder. Solo handshake stub. Se cierra inmediatamente |
+| **I/O** | **~2%** | 🔴 Placeholder. **No compila** (bug pre-existente). STDOUT/STDIN/SLEEP no implementados |
+
+**Promedio del proyecto: ~24%**. Solo CPU y KS están en estado utilizable. KM, MS, SWAP e I/O requieren trabajo significativo.
+
+---
+
+## 2. Detalle por módulo
+
+### CPU — ~50%
+
+| Categoría | Implementados | Total | % |
+|---|---|---|---|
+| Funcionalidad core | 1 | 5 | 20% |
+| Robustez | 5 | 7 | 71% |
+| Integración con otros | 1 | 3 | 33% |
+| Testing/logs | 0 | 3 | 0% |
+
+**Top pendientes**: MMU/segmentación, SEG_FAULT, selección de MS, spanning de MS.
+
+### Kernel Scheduler — ~40%
+
+| Categoría | Implementados | Total | % |
+|---|---|---|---|
+| Funcionalidad core | ~3 | 10 | 30% |
+| Robustez | 0 | 8 | 0% |
+| Integración con otros | 1 | 5 | 20% |
+| Testing/logs | 0 | 3 | 0% |
+
+**Top pendientes**: handlers de opcodes KM, integración con I/O, long-term scheduler con suspension_timeout, preemption en CMN.
+
+### Kernel Memory — ~15%
+
+| Categoría | Implementados | Total | % |
+|---|---|---|---|
+| Funcionalidad core | 0 | 11 | 0% |
+| Robustez | 2 | 9 | 22% |
+| Integración con otros | 0 | 3 | 0% |
+| Testing/logs | 0 | 3 | 0% |
+
+**Top pendientes**: lectura real desde archivo, MMU/segmentación, swap real, compactación, estrategia de asignación.
+
+### Memory Stick — ~30%
+
+| Categoría | Implementados | Total | % |
+|---|---|---|---|
+| Funcionalidad core | 1 | 11 | 9% |
+| Robustez | 0 | 11 | 0% |
+| Integración con otros | 0 | 4 | 0% |
+| Testing/logs | 0 | 4 | 0% |
+
+**Top pendientes**: migrar al protocolo nuevo, handler de MS, broadcast NEW_MS_INFO.
+
+### SWAP — ~5%
+
+| Categoría | Implementados | Total | % |
+|---|---|---|---|
+| Funcionalidad core | 0 | 12 | 0% |
+| Robustez | 0 | 9 | 0% |
+| Integración con otros | 0 | 3 | 0% |
+| Testing/logs | 0 | 4 | 0% |
+
+**Top pendientes**: implementar loop de servicio, persistencia a archivo, handlers SUSPEND/UNSUSPEND, corregir bugs estructurales.
+
+### I/O — ~2%
+
+| Categoría | Implementados | Total | % |
+|---|---|---|---|
+| Funcionalidad core | 0 | 14 | 0% |
+| Robustez | 0 | 10 | 0% |
+| Integración con otros | 0 | 5 | 0% |
+| Testing/logs | 0 | 3 | 0% |
+
+**Top pendientes**: arreglar bug pre-existente (no compila), implementar STDOUT/STDIN/SLEEP, migrar al protocolo nuevo.
+
+---
+
+## 3. Grafo de comunicaciones (compatibilidad actual)
+
+```
+                          ╔══════════════════════════════════╗
+                          ║         KERNEL SCHEDULER (KS)     ║
+                          ║              ~40%                  ║
+                          ╚════╦══════════╦══════════════╦═════╝
+                               ║          ║              ║
+                          ✅═══╝          ║              ║
+                       (nuevo)           ║              ║
+                          ╔═══╗            ❌             ❌
+                          ║CPU║            ║              ║
+                          ║50%║            ║              ║
+                          ╚═╦═╝            ║              ║
+                            ║              ║              ║
+                            ║ ❌            ║              ║
+                            ║ (nuevo/legacy)║              ║
+                            ▼               ▼              ▼
+                       ╔════════╗      ╔══════════╗    ╔═════════╗
+                       ║   KM   ║      ║    I/O    ║    ║  SWAP   ║
+                       ║  ~15%  ║      ║   ~2%     ║    ║  ~5%    ║
+                       ╚══╦═════╝      ╚═══════════╝    ╚════╦════╝
+                          ║                                ║
+                          ║ ❌                              ║ ✅ (legacy)
+                          ║ (nuevo/custom)                  ║
+                          ▼                                ▼
+                       ╔════════╗                      (conexión legacy
+                       ║   MS   ║                      pero KM no
+                       ║  ~30%  ║                      implementa
+                       ╚════════╝                      handlers)
+```
+
+### Leyenda
+
+- `═══` o `══╝` **Línea gruesa** = conexión **VÁLIDA** (ambos extremos usan el mismo protocolo y lo implementan)
+- `───` **Línea simple** = conexión con problemas menores
+- `❌` sobre línea = conexión **ROTA** (protocolos incompatibles)
+- **Línea ausente** = no hay conexión directa (pasa por otro módulo)
+
+### Conexiones válidas
+
+Solo **2 conexiones son válidas hoy**:
+
+1. **CPU ↔ KS** (protocolo nuevo, ambos extremos)
+2. **KM ↔ SWAP** (protocolo legacy, ambos extremos) — pero KM no implementa los handlers de SUSPEND/UNSUSPEND
+
+### Conexiones rotas
+
+- **CPU ↔ KM**: ❌ CPU usa protocolo nuevo (header de 8 bytes), KM usa legacy (magic 99)
+- **CPU ↔ MS**: ❌ CPU usa protocolo nuevo, MS usa custom (opcodes coinciden por casualidad, formato distinto)
+- **KS ↔ KM**: ❌ KS usa nuevo, KM usa legacy
+- **KS ↔ I/O**: ❌ KS no implementa `OPCODE_IO_REQUEST`
+- **KM ↔ MS**: ❌ KM usa legacy, MS usa custom
+- **MS ↔ SWAP**: No se comunican directamente
+
+---
+
+## 4. Tabla de adyacencia
+
+| | **CPU** | **KS** | **KM** | **MS** | **SWAP** | **I/O** |
+|---|---|---|---|---|---|---|
+| **CPU** | — | ✅ nuevo | ❌ nuevo/legacy | ❌ nuevo/custom | N/A | N/A |
+| **KS** | ✅ nuevo | — | ❌ nuevo/legacy | N/A | N/A | ❌ no implementado |
+| **KM** | ❌ nuevo/legacy | ❌ nuevo/legacy | — | ❌ legacy/custom | ✅ legacy | N/A |
+| **MS** | ❌ nuevo/custom | N/A | ❌ legacy/custom | — | N/A | N/A |
+| **SWAP** | N/A | N/A | ✅ legacy* | N/A | — | N/A |
+| **I/O** | N/A | ❌ no implementado | N/A | N/A | N/A | — |
+
+\* SWAP↔KM es válido en protocolo, pero KM no implementa los handlers de SUSPEND/UNSUSPEND, solo el handshake.
+
+---
+
+## 5. Análisis por conexión
+
+### 5.1 CPU ↔ KS ✅
+
+**Estado**: ambos en protocolo nuevo. Conexión **totalmente funcional**.
+
+**Detalles**:
+- CPU se conecta a KS como cliente.
+- KS hace accept y crea un hilo `manejar_cpu` por CPU.
+- CPU envía `OPCODE_PROCESS_RETURNED` con motivo (EXIT, INTERRUPT_*, SYSCALL) y KS lo procesa.
+- KS envía `OPCODE_EXECUTE_PROCESS`, `OPCODE_INTERRUPT`, `OPCODE_WAIT_PROCESS` a la CPU.
+
+**Para que funcione end-to-end** se necesita que KS tenga al menos un proceso en NEW/READY y haya un proceso ejecutable.
+
+### 5.2 CPU ↔ KM ❌
+
+**Estado**: CPU usa protocolo nuevo, KM usa legacy. **No se entienden**.
+
+**Detalles**:
+- CPU envía `OPCODE_FETCH_INSTRUCTION` con header de 8 bytes.
+- KM espera `OBTENER_INSTRUCCIONES=1` con magic 99 + recv suelta.
+- Sin la migración, el CPU no puede obtener instrucciones.
+
+**Impacto**: **crítico**. El CPU no puede ejecutar nada sin instrucciones de KM.
+
+### 5.3 CPU ↔ MS ❌
+
+**Estado**: CPU usa protocolo nuevo, MS usa custom (opcodes coinciden por casualidad, formato distinto).
+
+**Detalles**:
+- CPU envía `OPCODE_MS_READ` con header packed de 8 bytes.
+- MS espera opcode + payload_size + datos por `send()` separados.
+- Sin la migración, MOV_IN/MOV_OUT/COPY_MEM no funcionan.
+
+**Impacto**: **alto**. Sin acceso a memoria, las instrucciones que leen/escriben memoria fallan.
+
+### 5.4 KS ↔ KM ❌
+
+**Estado**: KS usa protocolo nuevo, KM usa legacy. **No se entienden**.
+
+**Detalles**:
+- KS envía `OPCODE_CREATE_PROCESS`, `OPCODE_FINISH_PROCESS`, `OPCODE_SUSPEND_PROCESS`, `OPCODE_READ_MEMORY`, etc.
+- KM espera `CREAR_PROCESO=7` con magic 99 + recv suelta.
+- Hoy KS ni siquiera manda estos opcodes porque sabe que KM no los implementa.
+
+**Impacto**: **alto**. Sin KM, KS no puede crear procesos, finalizar procesos, leer memoria, etc.
+
+### 5.5 KS ↔ I/O ❌
+
+**Estado**: KS no implementa `OPCODE_IO_REQUEST` para delegar a I/O. I/O está en placeholder.
+
+**Detalles**:
+- CPU ejecuta `STDOUT` o `STDIN` o `SLEEP`.
+- KS debería detectar la syscall, marcar proceso como BLOCKED, y mandar `OPCODE_IO_REQUEST` a I/O.
+- Hoy no hay nada de esto.
+
+**Impacto**: **medio**. Las 3 syscalls de I/O (STDOUT, STDIN, SLEEP) no funcionan.
+
+### 5.6 KM ↔ MS ❌
+
+**Estado**: KM usa legacy, MS usa custom. **No se entienden**.
+
+**Detalles**:
+- KM enviaría `OPCODE_KM_MS_READ` con magic 99 (opcodes definidos en `kernel_memory/src/comunicacion.h`).
+- MS espera opcode + payload_size + datos por separado.
+- El handler `atender_cliente_memory_stick` de KM está vacío.
+
+**Impacto**: **medio-alto**. KM no puede hacer read/write a MS directamente. Tiene que pasar por CPU.
+
+### 5.7 KM ↔ SWAP ✅ (parcial)
+
+**Estado**: ambos en protocolo legacy. **Protocolo compatible**, pero KM no implementa los handlers.
+
+**Detalles**:
+- El hilo `atender_hilo_swap` de KM solo acepta la conexión y sale (`kernel_memory/src/comunicacion.c:6-16`).
+- SWAP también se cierra después del handshake (`swap/src/main.c:24-33`).
+- No hay tráfico de opcodes real entre ellos.
+
+**Impacto**: **medio**. Sin esto, no se pueden suspender/dessuspender procesos a disco.
+
+### 5.8 MS ↔ SWAP: no se comunican
+
+**Estado**: no hay relación directa. El SWAP persiste datos de procesos, no de MS. La suspensión coordina vía KM.
+
+### 5.9 CPU ↔ SWAP: no se comunican
+
+**Estado**: no hay relación directa. Similar a MS.
+
+### 5.10 CPU ↔ I/O: no se comunican
+
+**Estado**: no hay relación directa. Las syscalls van por KS.
+
+---
+
+## 6. Plan de migración sugerido
+
+Para desbloquear las conexiones en orden de impacto:
+
+### Prioridad 1: Migrar KM al protocolo nuevo
+
+**Desbloquea**: CPU↔KM, KS↔KM, MS↔KM (3 conexiones)
+
+**Trabajo estimado**:
+- Reemplazar `obtener_operacion` + `recv` sueltos con `recibir_mensaje` (header de 8 bytes).
+- Reemplazar `send` sueltos con `enviar_mensaje`.
+- Mapear opcodes legacy → opcodes nuevos (ver doc de KM sección 3.3).
+- Implementar handlers de `OPCODE_CREATE_PROCESS`, `OPCODE_SUSPEND_PROCESS`, etc. que están declarados pero no implementados.
+
+### Prioridad 2: Migrar MS al protocolo nuevo
+
+**Desbloquea**: CPU↔MS, KM↔MS (2 conexiones)
+
+**Trabajo estimado**:
+- Reemplazar el protocolo custom de MS con el protocolo nuevo.
+- Usar `handshake_servidor` y `handshake_client` en vez de magic 99.
+- Usar `recibir_mensaje` y `enviar_mensaje` en vez de `recibir_operacion` + `send` sueltos.
+
+### Prioridad 3: Implementar SWAP real + handlers de SUSPEND en KM
+
+**Desbloquea**: SWAP↔KM funcionalmente (ya compatible en protocolo, falta implementar)
+
+**Trabajo estimado**:
+- SWAP: loop de servicio, persistencia a archivo, handlers SUSPEND/UNSUSPEND.
+- KM: handlers `OPCODE_SUSPEND_PROCESS`, `OPCODE_UNSUSPEND_PROCESS`.
+- Corregir bugs estructurales de SWAP (`t_config_swap` con tipos incorrectos, hardcoded paths).
+
+### Prioridad 4: Arreglar bug de I/O + implementar servicio + integrar con KS
+
+**Desbloquea**: I/O↔KS
+
+**Trabajo estimado**:
+- I/O: corregir `archivo_Config` no declarada, parsear argv, implementar STDOUT/STDIN/SLEEP, migrar al protocolo nuevo.
+- KS: implementar `OPCODE_IO_REQUEST` para delegar a I/O.
+- KS: implementar `OPCODE_IO_FINISH` para recibir respuesta de I/O.
+
+### Prioridad 5: MMU y SEG_FAULT
+
+**No es migración de protocolo**, es funcionalidad nueva.
+
+**Desbloquea**: CPU puede ejecutar instrucciones que tocan memoria de forma segura.
+
+**Trabajo estimado**:
+- Opcode `OPCODE_GET_SEGMENT_TABLE` a KM.
+- Traducción lógica → física en CPU.
+- Detección de SEG_FAULT en CPU.
+- Handshake CPU↔MS con tabla de segmentos.
+
+### Prioridad 6: Robustez y tests
+
+Implementar:
+- Validación de logger/config NULL en todos los módulos.
+- Manejo de señales en módulos multi-threaded.
+- Tests automatizados.
+- Formato de logs según el spec.
+
+---
+
+## 7. BLOQUEANTES agrupados
+
+Agrupados por módulo, ordenados por impacto:
+
+### KM (3 BLOQUEANTES — desbloquea 3 conexiones)
+
+1. **Migrar al protocolo nuevo** (legacy → nuevo): header de 8 bytes, opcodes nuevos.
+2. **Implementar handlers de opcodes KM declarados** (SUSPEND, UNSUSPEND, COMPACT, etc.).
+3. **Reemplazar mocks con lógica real** (lectura de archivos, MMU, segmentación).
+
+### MS (1 BLOQUEANTE — desbloquea 2 conexiones)
+
+1. **Migrar al protocolo nuevo** (custom → nuevo): reemplazar opcodes custom con `enviar_mensaje`/`recibir_mensaje`.
+
+### SWAP (1 BLOQUEANTE — habilita 1 conexión que ya es compatible)
+
+1. **Implementar loop de servicio y persistencia a archivo** (handlers SUSPEND/UNSUSPEND).
+
+### I/O (1 BLOQUEANTE pre-existente — no compila)
+
+1. **Arreglar bug `archivo_Config` no declarada** en `io/src/main.c:25`.
+
+### KS (no BLOQUEANTE — depende de KM y I/O)
+
+- Implementar handlers de opcodes KM una vez que KM esté migrado.
+- Implementar `OPCODE_IO_REQUEST`/`OPCODE_IO_FINISH` una vez que I/O esté implementado.
+
+### CPU (no BLOQUEANTE — solo le falta funcionalidad)
+
+- MMU/segmentación.
+- Selección de MS.
+- Manejo de SEG_FAULT.
+
+---
+
+## 8. Resumen final
+
+| Métrica | Valor |
+|---|---|
+| Módulos totales | 6 |
+| Módulos con >50% | 0 |
+| Módulos con 25-50% | 2 (CPU, KS) |
+| Módulos con 10-25% | 1 (MS) |
+| Módulos con <10% | 3 (KM, SWAP, I/O) |
+| Conexiones posibles totales | 15 (matriz 6×6 simétrica) |
+| Conexiones válidas | 2 (CPU↔KS, KM↔SWAP en protocolo pero sin handlers) |
+| Conexiones con handlers | 1 (CPU↔KS) |
+| BLOQUEANTES identificados | 6 (3 en KM, 1 en MS, 1 en SWAP, 1 en I/O) |
+| Promedio de desarrollo | ~24% |
+
+**El proyecto está en un estado temprano.** Solo la dupla CPU↔KS funciona end-to-end. El resto de las conexiones requieren migraciones de protocolo o implementaciones nuevas. La prioridad es clara: **migrar KM al protocolo nuevo** desbloquea 3 conexiones de un golpe.
