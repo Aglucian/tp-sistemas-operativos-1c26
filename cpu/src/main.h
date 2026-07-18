@@ -22,6 +22,7 @@ typedef struct
     char* ip_memory_stick;
     char* puerto_memory_stick;
     char* puerto_fin_memory_stick;
+    int   segment_max_size;
 } t_config_cpu;
 
 t_config_cpu cargar_configuracion(t_config* config);

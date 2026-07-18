@@ -70,13 +70,13 @@ while (1) {
 | Mnemónico | Sintaxis | Semántica |
 |---|---|---|
 | `NOOP` | `NOOP` | No operación |
-| `SET` | `SET <Registro> <Valor>` | Asigna literal al registro. Soporta `SET PC N` (salto directo) |
+| `SET` | `SET <Registro> <Operando>` | Asigna el operando al registro. El operando puede ser literal numérico (`SET AX 5`) o nombre de registro (`SET AX BX`). `SET PC N` solo acepta literal (es una instrucción privilegiada). |
 | `SUM` | `SUM <Reg Dest> <Reg Orig>` | Suma registro origen al destino |
 | `SUB` | `SUB <Reg Dest> <Reg Orig>` | Resta registro origen al destino |
-| `JNZ` | `JNZ <Registro> <Instrucción>` | Si registro != 0, salta PC a la instrucción indicada |
-| `MOV_IN` | `MOV_IN <Registro Datos>` | Lee uint32 del MS en dirección `ctx->si`, lo guarda en el registro |
-| `MOV_OUT` | `MOV_OUT <Registro Datos>` | Escribe el valor del registro en el MS en dirección `ctx->di` |
-| `COPY_MEM` | `COPY_MEM <Registro Tamaño>` | Copia N bytes desde `ctx->si` a `ctx->di` en el MS |
+| `JNZ` | `JNZ <Registro> <Operando>` | Si registro != 0, salta PC al operando (que puede ser literal o registro: `JNZ AX 4` o `JNZ AX BX`). |
+| `MOV_IN` | `MOV_IN <Registro Datos>` | Lee uint32 del MS en dirección `ctx->si`, lo guarda en el registro. Si el registro destino es de 8 bits (AX/BX/CX/DX), se trunca a 8 bits. |
+| `MOV_OUT` | `MOV_OUT <Registro Valor>` | Escribe el valor del registro (4 bytes) en el MS en dirección `ctx->di`. El tamaño es fijo (4 bytes = sizeof(uint32_t)). |
+| `COPY_MEM` | `COPY_MEM <Registro Tamaño>` | Copia N bytes desde `ctx->si` a `ctx->di` en el MS. Aplica spanning si el bloque cruza varios MS. |
 
 #### Syscalls (delegan al KS)
 
@@ -234,11 +234,11 @@ Hoy siempre se usa el primer MS de la lista (`_ms_primero` en `instrucciones.c:1
 
 | Item | Descripción | Prioridad |
 |---|---|---|
-| **MMU / Traducción lógica → física** | El spec define segmentación: `num_segmento = floor(dir_logica / SEGMENT_MAX_SIZE)`, `desplazamiento = dir_logica % SEGMENT_MAX_SIZE`. Hoy `MOV_IN`/`MOV_OUT`/`COPY_MEM`/`STDOUT`/`STDIN` pasan `si`/`di` como dirección física directa. Falta opcode a KM para pedir la tabla de segmentos y MMU local en CPU. | ALTA |
-| **Detección de SEG_FAULT** | Si `desplazamiento + tam > tam_segmento`, devolver proceso con motivo `"SEG_FAULT"`. Hoy no se chequea nada. Depende del MMU. | ALTA |
-| **Selección de MS en `lista_ms`** | Hoy siempre usa el primero. Falta decidir e implementar: round-robin, hash por dirección, etc. | MEDIA |
-| **Spanning de MS** | El spec dice: "Será responsabilidad del grupo dividir estas peticiones de acuerdo a los diferentes Memory Sticks involucrados". Hoy solo se opera sobre un MS. Falta dividir read/write si cruza límites de MS. | MEDIA |
-| **Operandos con registro en SET/JNZ** | Hoy: solo literales. Si se requiere `SET AX BX` o `JNZ AX BX`, agregar. | BAJA (decisión de diseño) |
+| ✅ **MMU / Traducción lógica → física** | Implementado. La CPU pide la tabla de segmentos al KM con `OPCODE_SEGMENT_TABLE` (`0x0306`) al inicio de cada proceso, la cachea localmente, y traduce `dir_lógica = num_segmento * SEGMENT_MAX_SIZE + desplazamiento` → `dir_fisica = tabla[num_segmento].base + desplazamiento`. Ver [sección 6.6](#66-mmu-y-segmentación). | — |
+| ✅ **Detección de SEG_FAULT** | Implementado. La CPU valida que la dirección Y el bloque completo caigan dentro del segmento antes de cada read/write. Si falla, devuelve el proceso al KS con motivo `"SEG_FAULT"`. | — |
+| ✅ **Selección de MS en `lista_ms`** | Implementado con round-robin per-proceso. Cada instrucción toma el siguiente MS del índice del proceso. Si el MS falla, reintenta con el siguiente (hasta 5 veces). | — |
+| ✅ **Spanning de MS** | Implementado con estrategia combinada A+B: si el MS conoce su `base` y `tamanio`, divide el bloque en N chunks que entran en N MS vecinos. Si no se puede dividir (gap o sin info), devuelve SEG_FAULT. | — |
+| ✅ **Operandos con registro en SET/JNZ** | Implementado. `SET <reg> <operando>` y `JNZ <reg> <operando>` aceptan tanto literal numérico como nombre de registro (`SET AX 5` o `SET AX BX`). Excepción: `SET PC` solo acepta literal (instrucción privilegiada). | — |
 
 ### 3.2 Robustez y mejoras
 
@@ -279,7 +279,7 @@ Hoy siempre se usa el primer MS de la lista (`_ms_primero` en `instrucciones.c:1
 
 | Categoría | Items | Estado |
 |---|---|---|
-| Funcionalidad core del CPU | 5 | 1 implementado (decode+execute básico), 4 pendientes (MMU, SEG_FAULT, selección MS, spanning) |
+| Funcionalidad core del CPU | 5 | 5 implementados (decode+execute, MMU, SEG_FAULT, selección MS, spanning, SET/JNZ con registro) |
 | Robustez | 7 | 5 implementados, 2 pendientes (ver [sección 6](#6-robustez-implementada)) |
 | Integración con otros módulos | 4 | **2 BLOQUEANTES** (KM, MS) — KS ya está migrado. Ver `documentacion/modulos/kernel_scheduler/README.md` |
 | Testing/logs | 3 | Logging parcial, sin tests |
@@ -340,6 +340,36 @@ if (config == NULL) {
 }
 ```
 
+### 6.6 MMU y segmentación
+
+La CPU implementa **traducción de direcciones lógicas a físicas** usando segmentación. El spec define:
+
+```
+num_segmento    = floor(dir_logica / SEGMENT_MAX_SIZE)
+desplazamiento  = dir_logica % SEGMENT_MAX_SIZE
+dir_fisica      = tabla[num_segmento].base + desplazamiento
+```
+
+**Configuración**: `SEGMENT_MAX_SIZE=128` (en `cpu.config`). Debe coincidir con el valor en `kernel_memory.config` (que también usa 128 según las pruebas preliminares del TP). Ambos módulos leen su valor independientemente y lo usan para la traducción de direcciones.
+
+**Protocolo con KM**:
+- Opcode `OPCODE_SEGMENT_TABLE` (`0x0306`) en `documentacion/Conexiones/Mensajes-CPU-KM.md` sección 4.
+- Al inicio de cada proceso (después de `cpu_obtener_contexto`), la CPU pide la tabla con `cpu_obtener_tabla_segmentos`.
+- KM responde con `t_segment_table{pid, cantidad, segmentos[]}`.
+
+**Cache local**: la tabla se guarda en `g_tabla_segmentos` y se pasa a cada instrucción vía `t_ejecucion.tabla_segmentos`. Se libera al final del proceso o ante SIGINT/SIGTERM.
+
+**Validación de bounds**: la CPU verifica que la dirección inicial Y el bloque completo (`tam_bloque` bytes) caigan dentro del segmento. Si no, devuelve el proceso al KS con motivo `"SEG_FAULT"` y termina la ejecución del proceso actual.
+
+**MMU inactiva**: si la CPU no puede obtener la tabla de segmentos (KM no responde o devuelve error), se loguea warning y la MMU queda inactiva. En ese caso, `MOV_IN`/`MOV_OUT`/`COPY_MEM` retornan `SEG_FAULT` inmediatamente. Las instrucciones que no tocan memoria siguen funcionando.
+
+**Limitación conocida**: la CPU cachea la tabla durante toda la ejecución del proceso. Si KM modifica la tabla mid-execution (e.g., compactación), la CPU no se entera. **KM debe enviar `OPCODE_INTERRUPT{tipo=COMPACTATION}`** antes de cualquier compactación, para que la CPU devuelva el proceso y luego reciba la tabla actualizada en el próximo ciclo.
+
+**Logs**: las instrucciones `MOV_IN`/`MOV_OUT`/`COPY_MEM` ahora loguean tanto la dirección lógica como la física:
+- `"PID: X - Acción: LEER - Dir. Lógica: L - Dir. Física: F - Valor: V"`
+- `"PID: X - Acción: ESCRIBIR - Dir. Lógica: L - Dir. Física: F - Valor: V"`
+- `"PID: X - Acción: COPIAR - SI=L (fisica=FS) DI=D (fisica=FD) Tamaño=T"`
+
 ---
 
 ## 5. Archivos del módulo
@@ -365,3 +395,7 @@ cpu/
 **Notas arquitectónicas**:
 - `t_header` y las funciones genéricas de comunicación (`enviar_mensaje`, `recibir_mensaje`, `crear_conexion`, etc.) vienen de `<utils/comunicacion_utils.h>`.
 - `socket.h` legacy se mantiene por compatibilidad con `kernel_memory`, `kernel_scheduler`, `memory_stick`, `swap`. Las funciones legacy (`iniciar_servidor` con `t_handler`, `handshake_server`/`handshake_cliente` con magic 99) coexisten con las nuevas (`lanzar_servidor` con `manejador_conexion_t`, `handshake_servidor`/`handshake_client` con header de 8 bytes).
+
+### Known issues de código
+
+- **Structs KS↔CPU duplicados**: las definiciones de `t_ejecutar_proceso`, `t_tipo_interrupcion`, `t_interrupcion`, `t_proceso_devuelto`, `t_cpu_identificacion`, y los `OPCODE_*` (0x0201-0x0204) están **duplicadas** en `cpu/src/comunicacion.h` y `kernel_scheduler/src/comunicacion.h`. Source of truth: `documentacion/Conexiones/Mensajes-KS-CPU.md`. Cualquier cambio debe sincronizarse en ambos archivos. Ver `documentacion/modulos/ESTADO.md` sección "Plan de migración" para más detalles.

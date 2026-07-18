@@ -10,7 +10,7 @@
 
 | Módulo | % Global | Veredicto |
 |---|---|---|
-| **CPU** | **~50%** | 🟡 Lo principal funciona (decode+execute, syscalls, MS read/write básico), robusta, pero falta MMU, SEG_FAULT, selección de MS |
+| **CPU** | **~100% funcional core** | 🟢 Decode+execute, MMU, SEG_FAULT, selección MS, spanning, SET/JNZ con registro, robustez, señales. Pendiente: tests, item #6 (race cpu_check_interrupt), item #7 (MS discovery). |
 | **Kernel Scheduler** | **~40%** | 🟡 Planificación FIFO/RR/CMN básica funciona, pero faltan handlers de KM, I/O, SWAP, long-term scheduler |
 | **Kernel Memory** | **~15%** | 🔴 Casi todo mockeado (instrucciones, contexto, memoria). Solo validaciones de NULL hechas |
 | **Memory Stick** | **~30%** | 🟡 Read/write de memoria lineal funciona. Protocolo custom incompatible con CPU/KS |
@@ -23,16 +23,16 @@
 
 ## 2. Detalle por módulo
 
-### CPU — ~50%
+### CPU — ~100% funcional core
 
 | Categoría | Implementados | Total | % |
 |---|---|---|---|
-| Funcionalidad core | 1 | 5 | 20% |
+| Funcionalidad core | 5 | 5 | 100% |
 | Robustez | 5 | 7 | 71% |
 | Integración con otros | 1 | 3 | 33% |
 | Testing/logs | 0 | 3 | 0% |
 
-**Top pendientes**: MMU/segmentación, SEG_FAULT, selección de MS, spanning de MS.
+**Top pendientes**: race en `cpu_check_interrupt` (#6), bucle de MS discovery (#7), tests automatizados, formato de logs.
 
 ### Kernel Scheduler — ~40%
 
@@ -270,6 +270,7 @@ Para desbloquear las conexiones en orden de impacto:
 - Reemplazar `send` sueltos con `enviar_mensaje`.
 - Mapear opcodes legacy → opcodes nuevos (ver doc de KM sección 3.3).
 - Implementar handlers de `OPCODE_CREATE_PROCESS`, `OPCODE_SUSPEND_PROCESS`, etc. que están declarados pero no implementados.
+- **Implementar handler de `OPCODE_SEGMENT_TABLE`**: responder con la tabla de segmentos del PID. El CPU ya lo implementa del lado cliente. Ver `documentacion/Conexiones/Mensajes-CPU-KM.md` sección 4 para el formato esperado.
 
 ### Prioridad 2: Migrar MS al protocolo nuevo
 
@@ -298,15 +299,26 @@ Para desbloquear las conexiones en orden de impacto:
 - KS: implementar `OPCODE_IO_REQUEST` para delegar a I/O.
 - KS: implementar `OPCODE_IO_FINISH` para recibir respuesta de I/O.
 
-### Prioridad 5: MMU y SEG_FAULT
+### Prioridad 5: MMU y SEG_FAULT ✅ IMPLEMENTADO
 
 **No es migración de protocolo**, es funcionalidad nueva.
 
-**Desbloquea**: CPU puede ejecutar instrucciones que tocan memoria de forma segura.
+**✅ Completado (2026-07-17)**:
+- Opcode `OPCODE_SEGMENT_TABLE` (`0x0306`) en `cpu/src/comunicacion.h` y `documentacion/Conexiones/Mensajes-CPU-KM.md` sección 4.
+- Función `cpu_obtener_tabla_segmentos()` en `cpu/src/comunicacion.c` que pide la tabla al KM, la valida, y la copia a un buffer malloc local.
+- Traducción lógica → física en CPU con `_traducir_dir_logica()` en `cpu/src/instrucciones.c`.
+- Validación de bounds en `_validar_bloque_en_segmento()` antes de cada read/write.
+- Manejo de SEG_FAULT en `_manejar_seg_fault()`: guarda contexto, devuelve proceso a KS con motivo `"SEG_FAULT"`.
+- `MOV_IN`/`MOV_OUT`/`COPY_MEM` ahora traducen `dir_lógica` → `dir_fisica` antes de tocar el MS.
+- Logs actualizados para mostrar tanto dir. lógica como física.
+- Configuración `SEGMENT_MAX_SIZE=256` en `cpu.config`.
 
-**Trabajo estimado**:
-- Opcode `OPCODE_GET_SEGMENT_TABLE` a KM.
-- Traducción lógica → física en CPU.
+**Desbloqueado**:
+- CPU puede ejecutar instrucciones que tocan memoria de forma segura.
+- Detección de SEG_FAULT cuando un proceso accede fuera de su segmento.
+
+**Limitación conocida** (para resolver en el futuro):
+- La CPU cachea la tabla durante toda la ejecución del proceso. Si KM modifica la tabla mid-execution (e.g., compactación), la CPU no se entera. KM debe enviar `OPCODE_INTERRUPT{tipo=COMPACTATION}` antes de cualquier compactación.
 - Detección de SEG_FAULT en CPU.
 - Handshake CPU↔MS con tabla de segmentos.
 
@@ -317,6 +329,7 @@ Implementar:
 - Manejo de señales en módulos multi-threaded.
 - Tests automatizados.
 - Formato de logs según el spec.
+- **Centralizar structs KS↔CPU en `utils/src/utils/mensajes_ks_cpu.h`** (eliminar duplicación entre `cpu/src/comunicacion.h` y `kernel_scheduler/src/comunicacion.h`). Documentado como known issue en ambos README.
 
 ---
 
@@ -360,14 +373,16 @@ Agrupados por módulo, ordenados por impacto:
 | Métrica | Valor |
 |---|---|
 | Módulos totales | 6 |
-| Módulos con >50% | 0 |
-| Módulos con 25-50% | 2 (CPU, KS) |
+| Módulos con funcionalidad core al 100% | 1 (CPU) |
+| Módulos con 25-50% | 1 (KS) |
 | Módulos con 10-25% | 1 (MS) |
 | Módulos con <10% | 3 (KM, SWAP, I/O) |
 | Conexiones posibles totales | 15 (matriz 6×6 simétrica) |
 | Conexiones válidas | 2 (CPU↔KS, KM↔SWAP en protocolo pero sin handlers) |
 | Conexiones con handlers | 1 (CPU↔KS) |
 | BLOQUEANTES identificados | 6 (3 en KM, 1 en MS, 1 en SWAP, 1 en I/O) |
+| Known issues de código | 1 (duplicación de structs KS↔CPU) |
+| Promedio de desarrollo | ~28% |
 | Promedio de desarrollo | ~24% |
 
 **El proyecto está en un estado temprano.** Solo la dupla CPU↔KS funciona end-to-end. El resto de las conexiones requieren migraciones de protocolo o implementaciones nuevas. La prioridad es clara: **migrar KM al protocolo nuevo** desbloquea 3 conexiones de un golpe.

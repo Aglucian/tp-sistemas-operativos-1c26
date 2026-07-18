@@ -406,3 +406,7 @@ kernel_scheduler/
 - Estructura `t_pcb` mantiene estado por proceso (pid, estado, prioridades, tiempo). Las colas (`cola_new`, `cola_ready`, `cola_exec`, `colas_ready_multinivel[]`) están protegidas por sus propios mutexes.
 - Las opcodes KS↔KM están en `comunicacion.h` y se implementan en `comunicacion.c` (handler `servidor_cpu` para CPUs) o directamente en `planificacion.c` (cuando KS manda mensajes a KM).
 - `socket.h` legacy no se usa. KS ya está 100% migrado al protocolo nuevo.
+
+### Known issues de código
+
+- **Structs KS↔CPU duplicados**: las definiciones de `t_ejecutar_proceso`, `t_tipo_interrupcion`, `t_interrupcion`, `t_proceso_devuelto`, `t_cpu_identificacion`, y los `OPCODE_*` (0x0201-0x0204) están **duplicadas** en `cpu/src/comunicacion.h` y `kernel_scheduler/src/comunicacion.h`. Source of truth: `documentacion/Conexiones/Mensajes-KS-CPU.md`. Cualquier cambio debe sincronizarse en ambos archivos. Ver `documentacion/modulos/cpu/README.md` sección "Known issues de código" para más detalles.

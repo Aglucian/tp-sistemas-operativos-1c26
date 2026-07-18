@@ -455,6 +455,55 @@ int cpu_obtener_contexto(int socket_km, uint32_t pid, t_contexto_cpu* contexto)
     return -1;
 }
 
+int cpu_obtener_tabla_segmentos(int socket_km, uint32_t pid, t_segmento** tabla, uint32_t* cantidad)
+{
+    if (tabla == NULL || cantidad == NULL) {
+        return -1;
+    }
+    *tabla    = NULL;
+    *cantidad = 0;
+
+    uint32_t pid_envio = pid;
+    if (enviar_mensaje(socket_km, OPCODE_SEGMENT_TABLE, &pid_envio, sizeof(pid_envio)) <= 0) {
+        log_error(logger, "Error enviando SEGMENT_TABLE");
+        return -1;
+    }
+
+    uint32_t opcode, size;
+    void*    payload;
+
+    if (recibir_mensaje(socket_km, &opcode, &payload, &size) <= 0) {
+        log_error(logger, "Error recibiendo SEGMENT_TABLE_RSP");
+        return -1;
+    }
+
+    if (opcode != OPCODE_SEGMENT_TABLE || size < sizeof(t_segment_table)) {
+        free(payload);
+        log_error(logger, "Respuesta inesperada de KM: opcode=0x%04X size=%u", opcode, size);
+        return -1;
+    }
+
+    t_segment_table* hdr = (t_segment_table*) payload;
+    if (hdr->cantidad == 0) {
+        free(payload);
+        return 0;
+    }
+
+    size_t esperado = sizeof(t_segment_table) + (size_t) hdr->cantidad * sizeof(t_segmento);
+    if ((size_t) size < esperado) {
+        free(payload);
+        log_error(logger, "SEGMENT_TABLE: payload chico (size=%u esperado>=%zu)", size, esperado);
+        return -1;
+    }
+
+    *tabla    = malloc((size_t) hdr->cantidad * sizeof(t_segmento));
+    *cantidad = hdr->cantidad;
+    memcpy(*tabla, hdr->segmentos, (size_t) hdr->cantidad * sizeof(t_segmento));
+
+    free(payload);
+    return 0;
+}
+
 int cpu_guardar_contexto(int socket_km, uint32_t pid, t_contexto_cpu* contexto)
 {
     uint32_t size = sizeof(uint32_t) + sizeof(t_contexto_cpu);
@@ -584,7 +633,7 @@ int cpu_procesar_nuevo_ms(int socket_km, t_list** lista_ms, char* cpu_id, t_log*
         return 0;
     }
 
-    if (size < sizeof(uint32_t) * 2) {
+    if (size < sizeof(uint32_t) * 4) {
         log_error(logger, "NEW_MS_INFO: payload demasiado chico (%u bytes)", size);
         free(payload);
         return -1;
@@ -592,11 +641,15 @@ int cpu_procesar_nuevo_ms(int socket_km, t_list** lista_ms, char* cpu_id, t_log*
 
     uint32_t ip_len;
     uint32_t puerto;
-    memcpy(&ip_len, payload, sizeof(uint32_t));
-    memcpy(&puerto, (char*)payload + sizeof(uint32_t), sizeof(uint32_t));
+    uint32_t base;
+    uint32_t tamanio_ms;
+    memcpy(&ip_len,    payload,                                     sizeof(uint32_t));
+    memcpy(&puerto,    (char*)payload + sizeof(uint32_t),           sizeof(uint32_t));
+    memcpy(&base,      (char*)payload + sizeof(uint32_t) * 2,       sizeof(uint32_t));
+    memcpy(&tamanio_ms,(char*)payload + sizeof(uint32_t) * 3,       sizeof(uint32_t));
 
     if (ip_len == 0 || ip_len >= 64 ||
-        (sizeof(uint32_t) * 2 + ip_len) > size) {
+        (sizeof(uint32_t) * 4 + ip_len) > size) {
         log_error(logger, "NEW_MS_INFO: ip_len inválido (%u, size=%u)", ip_len, size);
         free(payload);
         return -1;
@@ -604,13 +657,14 @@ int cpu_procesar_nuevo_ms(int socket_km, t_list** lista_ms, char* cpu_id, t_log*
 
     char ip[64];
     memset(ip, 0, sizeof(ip));
-    memcpy(ip, (char*)payload + sizeof(uint32_t) * 2, ip_len);
+    memcpy(ip, (char*)payload + sizeof(uint32_t) * 4, ip_len);
     ip[ip_len] = '\0';
     free(payload);
 
     char puerto_str[10];
     snprintf(puerto_str, sizeof(puerto_str), "%d", puerto);
-    log_info(logger, "Nuevo Memory Stick detectado: %s:%s", ip, puerto_str);
+    log_info(logger, "Nuevo Memory Stick detectado: %s:%s (base=%u, tamanio=%u)",
+             ip, puerto_str, base, tamanio_ms);
 
     int socket_ms = cpu_conectar_ms(ip, puerto_str, cpu_id, logger);
     if (socket_ms == -1) {
@@ -620,7 +674,8 @@ int cpu_procesar_nuevo_ms(int socket_km, t_list** lista_ms, char* cpu_id, t_log*
 
     t_ms_conexion* nuevo_ms = malloc(sizeof(t_ms_conexion));
     nuevo_ms->socket  = socket_ms;
-    nuevo_ms->tamanio = 0;
+    nuevo_ms->base    = base;
+    nuevo_ms->tamanio = tamanio_ms;
 
     if (*lista_ms == NULL) {
         *lista_ms = list_create();

@@ -64,6 +64,20 @@ typedef struct {
 #define OPCODE_CONTEXT_RSP         0x0304
 #define OPCODE_SAVE_CONTEXT        0x0305
 
+#define OPCODE_SEGMENT_TABLE      0x0306
+
+typedef struct {
+    uint32_t segment_id;
+    uint32_t base;
+    uint32_t tamanio;
+} __attribute__((packed)) t_segmento;
+
+typedef struct {
+    uint32_t pid;
+    uint32_t cantidad;
+    t_segmento segmentos[];  // cantidad entradas
+} __attribute__((packed)) t_segment_table;
+
 typedef struct {
     uint32_t pid;
     uint32_t program_counter;
@@ -123,8 +137,17 @@ typedef struct {
 
 typedef struct {
     int       socket;
+    uint32_t  base;
     uint32_t  tamanio;
 } t_ms_conexion;
+
+typedef struct {
+    uint32_t ip_len;
+    uint32_t puerto;
+    uint32_t base;
+    uint32_t tamanio;
+    char     ip[];
+} __attribute__((packed)) t_new_ms_info;
 
 // ============================================================================
 // Bajo nivel — envío / recepción (vienen de <utils/comunicacion_utils.h>)
@@ -168,6 +191,7 @@ int cpu_syscall_exit(int socket_ks, uint32_t pid);
 
 int cpu_fetch_instruccion(int socket_km, uint32_t pid, uint32_t pc, char** instruccion);
 int cpu_obtener_contexto(int socket_km, uint32_t pid, t_contexto_cpu* contexto);
+int cpu_obtener_tabla_segmentos(int socket_km, uint32_t pid, t_segmento** tabla, uint32_t* cantidad);
 int cpu_guardar_contexto(int socket_km, uint32_t pid, t_contexto_cpu* contexto);
 
 // ============================================================================

@@ -12,6 +12,9 @@ static t_config*     g_config      = NULL;
 static int           g_pid         = -1;
 static t_contexto_cpu g_contexto;
 static int           g_tiene_contexto = 0;
+static t_segmento*   g_tabla_segmentos   = NULL;
+static uint32_t      g_cantidad_segmentos = 0;
+static uint32_t      g_rr_indice_ms        = 0;
 
 static void _cleanup_y_salir(int signum)
 {
@@ -27,6 +30,7 @@ static void _cleanup_y_salir(int signum)
         fprintf(stderr, "Senal %d recibida. Limpiando y saliendo.\n", signum);
     }
 
+    if (g_tabla_segmentos) free(g_tabla_segmentos);
     if (g_lista_ms)   ms_destruir_lista(g_lista_ms);
     if (g_socket_ks >= 0) close(g_socket_ks);
     if (g_socket_km >= 0) close(g_socket_km);
@@ -136,6 +140,7 @@ int main(int argc, char* argv[])
         if (socket_ms_inicial != -1) {
             t_ms_conexion* ms = malloc(sizeof(t_ms_conexion));
             ms->socket  = socket_ms_inicial;
+            ms->base    = 0;
             ms->tamanio = 0;
             list_add(lista_ms, ms);
         }
@@ -170,12 +175,24 @@ int main(int argc, char* argv[])
         }
         errores_consecutivos_km = 0;
 
+        // Obtener tabla de segmentos del proceso
+        t_segmento* tabla = NULL;
+        uint32_t cantidad_segmentos = 0;
+        if (cpu_obtener_tabla_segmentos(socket_km, pid, &tabla, &cantidad_segmentos) != 0) {
+            log_warning(logger, "No se pudo obtener tabla de segmentos para PID=%d. MMU inactiva (MOV_IN/OUT/COPY_MEM fallaran).", pid);
+            cantidad_segmentos = 0;
+            tabla = NULL;
+        }
+
         // Marcar contexto activo para el signal handler
         g_pid = pid;
         g_contexto = contexto;
         g_tiene_contexto = 1;
+        g_tabla_segmentos = tabla;
+        g_cantidad_segmentos = cantidad_segmentos;
+        g_rr_indice_ms = 0;   // resetear round-robin per-proceso
 
-        log_info(logger, "PID=%d recibido. PC=%d", pid, contexto.pc);
+        log_info(logger, "PID=%d recibido. PC=%d, segmentos=%u", pid, contexto.pc, cantidad_segmentos);
 
         // ---------- Ciclo de instruccion ----------
         while (1) {
@@ -218,11 +235,15 @@ int main(int argc, char* argv[])
 
             // --- Decode + Execute ---
             t_ejecucion ejec = {
-                .socket_ks = socket_ks,
-                .socket_km = socket_km,
-                .pid       = pid,
-                .logger    = logger,
-                .lista_ms  = lista_ms
+                .socket_ks         = socket_ks,
+                .socket_km         = socket_km,
+                .pid               = pid,
+                .logger            = logger,
+                .lista_ms          = lista_ms,
+                .tabla_segmentos   = g_tabla_segmentos,
+                .cantidad_segmentos = g_cantidad_segmentos,
+                .segment_max_size  = (uint32_t) config_cpu.segment_max_size,
+                .rr_indice_ms      = g_rr_indice_ms
             };
 
             t_resultado_instruccion r = decodificar_y_ejecutar(instruccion, &contexto, &ejec);
@@ -249,10 +270,17 @@ int main(int argc, char* argv[])
         fin_ciclo:
         g_tiene_contexto = 0;
         g_pid = -1;
+        if (g_tabla_segmentos) {
+            free(g_tabla_segmentos);
+            g_tabla_segmentos = NULL;
+        }
+        g_cantidad_segmentos = 0;
+        g_rr_indice_ms = 0;
     }
 
     // ---------- Limpieza ----------
     g_tiene_contexto = 0;
+    if (g_tabla_segmentos) free(g_tabla_segmentos);
     ms_destruir_lista(lista_ms);
     close(socket_ks);
     close(socket_km);
@@ -275,6 +303,7 @@ t_config_cpu cargar_configuracion(t_config* config)
     cfg.ip_memory_stick         = config_get_string_value(config, "MEMORY_STICK_IP");
     cfg.puerto_memory_stick     = config_get_string_value(config, "MEMORY_STICK_PUERTO");
     cfg.puerto_fin_memory_stick = config_get_string_value(config, "MEMORY_STICK_PUERTO_FIN");
+    cfg.segment_max_size        = config_get_int_value(config, "SEGMENT_MAX_SIZE");
 
     return cfg;
 }
