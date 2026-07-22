@@ -4,14 +4,6 @@
 //  Wrappers que redirigen a comunicacion_utils
 // =============================================================================
 
-int crear_servidor(char* puerto, t_log* logger) {
-    return crear_servidor(puerto, logger);
-}
-
-int crear_conexion(char* ip, char* puerto, t_log* logger) {
-    return crear_conexion(ip, puerto, logger);
-}
-
 void liberar_conexion(int socket_cliente) {
     cerrar_conexion(socket_cliente);
 }
