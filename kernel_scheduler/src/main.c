@@ -41,6 +41,8 @@ sem_t sem_procesos_en_ready;
 
 sem_t sem_cpus_disponibles;
 
+sem_t sem_respuesta_memoria;
+
 //Conexiones
 int conexion_kernel_memory;
 
@@ -81,9 +83,13 @@ int main(int argc, char* argv[]) {
     sem_init(&sem_procesos_en_new, 0, 0);
     sem_init(&sem_procesos_en_ready, 0, 0);
     sem_init(&sem_cpus_disponibles, 0, 0);
+    sem_init(&sem_respuesta_memoria, 0, 0);
     crear_proceso(argv[2], 0);
     crear_proceso("proceso_b", 2);
     crear_proceso("proceso_c", 1);
+
+    pthread_t hilo_memoria;
+    pthread_create(&hilo_memoria, NULL, escuchar_kernel_memory, NULL);
 
     pthread_t hilo_largo_plazo;
     pthread_create(&hilo_largo_plazo, NULL, planificador_largo_plazo, NULL);
