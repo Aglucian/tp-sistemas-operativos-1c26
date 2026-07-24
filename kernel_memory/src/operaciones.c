@@ -117,7 +117,7 @@ void atender_creacion_proceso(int socket) {
 
 //CREAR SEGMENTO
 
-t_resultado_segmento crear_segmento(int pid,int id_segmento,uint32_t tamanio) {
+t_resultado_segmento crear_segmento(int pid, int id_segmento, uint32_t tamanio) {
     
     if (tamanio == 0 || tamanio > config_kernel_memory.segment_max_size) {
         return ERROR_SEGMENTO;
@@ -471,38 +471,36 @@ void escribir_memoria_fisica(int pid, uint32_t dir_fisica, void* buffer, uint32_
     // Socket del Memory Stick correspondiente
     int socket_ms = buscar_socket_memory_stick(dir_fisica);  // TODO
     
-    // El código de operación que hayas definido en tu enum para el MS
     int cod_op = ESCRIBIR_MEMORIA;
 
     // Protegemos el envío por red
-    pthread_mutex_lock(&mutex_comunicacion_ms); //Puede ir mutex_memory_sticks???
+    pthread_mutex_lock(&mutex_memory_sticks);
 
-    // 2. Enviamos el código de operación
     send(socket_ms, &cod_op, sizeof(int), 0);
 
-    // 3. Enviamos los metadatos: a partir de qué byte físico escribir y cuánto ocupa
+    // Envío los metadatos: a partir de qué byte físico escribir y cuánto ocupa
     send(socket_ms, &dir_fisica, sizeof(uint32_t), 0);
     send(socket_ms, &tamanio, sizeof(uint32_t), 0);
 
-    // 4. Enviamos el contenido crudo (el payload)
+    // Enviamos el contenido crudo (el payload)
     send(socket_ms, buffer, tamanio, 0);
 
-    // 5. Esperamos la confirmación (el módulo Memory Stick debería devolverte un OK)
+    // Esperamos la confirmación (el módulo Memory Stick debería devolverte un OK)
     int confirmacion = 0;
     ssize_t bytes = recv(socket_ms, &confirmacion, sizeof(int), MSG_WAITALL);
 
-    pthread_mutex_unlock(&mutex_comunicacion_ms); // LO mismo que comentario de arribagit
+    pthread_mutex_unlock(&mutex_memory_sticks);
 
-    if (bytes <= 0 || confirmacion != 1) { // Asumiendo que 1 significa OK en tu diseño
+    if (bytes <= 0 || confirmacion != 1) {
         log_error(logger, "Fallo al escribir en la dirección física %d (MS desconectado o error)", dir_fisica);
     }
 }
 
 void liberar_bloque_en_bitmap(int nro_bloque) {
-    // 1. Bloqueamos el semáforo antes de tocar la estructura compartida
+    // Bloqueamos el semáforo antes de tocar la estructura compartida
     pthread_mutex_lock(&mutex_bitmap_swap);
     
-    // 2. Usamos la función de las commons para poner el bit en 0 (libre)
+    // Usamos la función de las commons para poner el bit en 0 (libre)
     bitarray_clean_bit(bitmap_swap, nro_bloque);
     
     // 3. Liberamos el semáforo para que otros hilos puedan operar

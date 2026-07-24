@@ -79,6 +79,7 @@ uint32_t cantidad_total_bloques_swap;
 
 void inicializar_bitmap_swap(uint32_t tamano_total_swap, uint32_t tamano_bloque);
 void liberar_bloque_swap(int indice_bloque);
+void* leer_bloque_de_swap(int nro_bloque);
 int buscar_y_ocupar_bloque_libre_en_bitmap();
 void destruir_bitmap_swap();
 
@@ -96,7 +97,7 @@ void liberar_segmento_fisico(t_segmento* seg);
 
 t_proceso_memoria* buscar_proceso_por_pid(int pid);
 void atender_creacion_segmento(int socket);
-int crear_segmento(int pid, int id_segmento, uint32_t tamanio);
+t_resultado_segmento crear_segmento(int pid, int id_segmento, uint32_t tamanio);
 bool existe_segmento(t_proceso_memoria* proceso, int id_segmento);
 t_hueco* seleccionar_hueco(uint32_t tamanio);
 
