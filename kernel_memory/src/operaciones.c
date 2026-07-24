@@ -320,6 +320,7 @@ t_resultado_proceso suspender_proceso(int pid) {
     proceso->contexto->tabla_segmentos = tabla_segmentos_suspendidos;
     
     notificar_suspension_exitosa_al_scheduler(pid); // TODO
+    proceso->suspendido = true;
     return PROCESO_SUSPENDIDO;
 }
 
@@ -424,11 +425,12 @@ t_resultado_proceso des_suspender_proceso(int pid) {
     list_destroy(proceso->contexto->tabla_segmentos);
     proceso->contexto->tabla_segmentos = tabla_segmentos_restaurados;
     
+    proceso->suspendido = false;
     return PROCESO_DES_SUSPENDIDO;
 }
 
 void* leer_bloque_de_swap(int nro_bloque) {
-    int cod_op = LEER_BLOQUE; // TODO: HAY QUE HACER UN ENUM
+    int cod_op = LEER_BLOQUE;
     
     // Bloqueamos el mutex ANTES de empezar a enviar cualquier byte por el socket
     pthread_mutex_lock(&mutex_comunicacion_swap);
@@ -447,7 +449,7 @@ void* leer_bloque_de_swap(int nro_bloque) {
         log_error(logger, "Error al recibir el bloque %d desde SWAP. Se desconectó o falló la red.", nro_bloque);
         free(buffer_bloque);
         
-        // ¡CRÍTICO! Liberamos el semáforo antes de abortar por error
+        
         pthread_mutex_unlock(&mutex_comunicacion_swap);
         return NULL; 
     }
@@ -489,7 +491,7 @@ void escribir_memoria_fisica(int pid, uint32_t dir_fisica, void* buffer, uint32_
     int confirmacion = 0;
     ssize_t bytes = recv(socket_ms, &confirmacion, sizeof(int), MSG_WAITALL);
 
-    pthread_mutex_unlock(&mutex_comunicacion_ms); // LO mismo que comentario de arriba
+    pthread_mutex_unlock(&mutex_comunicacion_ms); // LO mismo que comentario de arribagit
 
     if (bytes <= 0 || confirmacion != 1) { // Asumiendo que 1 significa OK en tu diseño
         log_error(logger, "Fallo al escribir en la dirección física %d (MS desconectado o error)", dir_fisica);
@@ -512,6 +514,151 @@ void liberar_bloque_en_bitmap(int nro_bloque) {
 
 // ---- FIN DES-SUSPENSION DE PROCESOS ----
 
+
+// ---- FINALIZACION DE PROCESOS ----
+
+void finalizar_proceso_memoria(int pid) {
+    // 1. Buscamos la súper-estructura del proceso
+    t_proceso_memoria* proceso = buscar_proceso_por_pid(pid);
+    
+    if (proceso == NULL) {
+        log_warning(logger, "Se intentó finalizar el proceso %d, pero no existe en memoria.", pid);
+        return;
+    }
+
+    // 2. Liberamos la tabla de segmentos y el espacio físico llamando a la nueva función
+    liberar_segmentos_proceso(proceso);
+
+    // 3. Liberamos la lista de instrucciones
+    if (proceso->instrucciones != NULL) {
+        // TODO: Asegurate de usar la función correcta si tus instrucciones son char* o structs
+        list_destroy_and_destroy_elements(proceso->instrucciones, free);
+    }
+
+    // 4. Liberamos el string del path
+    if (proceso->path_instrucciones != NULL) {
+        free(proceso->path_instrucciones);
+    }
+
+    // 5. ¡Paso Clave! Remover el proceso de tu diccionario/lista global
+    // TODO: Si usas diccionario -> dictionary_remove(tu_diccionario, string_itoa(pid));
+    // TODO: Si usas lista -> list_remove_by_condition(...)
+
+    // 6. Finalmente, liberamos la estructura principal
+    free(proceso);
+
+    log_info(logger, "Estructuras y memoria del proceso %d liberadas correctamente.", pid);
+}
+
+void liberar_segmentos_proceso(t_proceso_memoria* proceso) {
+    if (proceso->contexto == NULL || proceso->contexto->tabla_segmentos == NULL) {
+        return; // Me fijo si tiene algo
+    }
+
+    int cant_segmentos = list_size(proceso->contexto->tabla_segmentos);
+    
+    if (proceso->suspendido) { // TODO: Reemplazar por tu bandera real
+        // LIMPIEZA DE SWAP
+        for (int i = 0; i < cant_segmentos; i++) {
+            t_segmento_suspendido* seg_susp = list_get(proceso->contexto->tabla_segmentos, i);
+            
+            for (int b = 0; b < list_size(seg_susp->bloques_swap_asignados); b++) {
+                int nro_bloque = (int)(intptr_t)list_get(seg_susp->bloques_swap_asignados, b);
+                liberar_bloque_en_bitmap(nro_bloque);
+            }
+            list_destroy(seg_susp->bloques_swap_asignados);
+        }
+    } else { 
+        // LIMPIEZA DE RAM (Memoria Física)
+        for (int i = 0; i < cant_segmentos; i++) {
+            t_segmento* seg = list_get(proceso->contexto->tabla_segmentos, i);
+            liberar_segmento_fisico(seg);
+        }
+    }
+    
+    // Destruimos la lista principal y hacemos free() de los punteros internos
+    list_destroy_and_destroy_elements(proceso->contexto->tabla_segmentos, free);
+    
+    // Liberamos la estructura del contexto
+    free(proceso->contexto);
+    
+    // Lo seteamos en NULL por seguridad
+    proceso->contexto = NULL; 
+}
+
+
+// Función auxiliar para ordenar la lista de huecos de menor a mayor base
+bool _ordenar_huecos_por_base(void* a, void* b) {
+    t_hueco* hueco1 = (t_hueco*) a;
+    t_hueco* hueco2 = (t_hueco*) b;
+    return hueco1->base < hueco2->base;
+}
+
+void consolidar_huecos_libres() {
+    if (list_size(huecos_libres) <= 1) { // En caso de que solo haya huecos <= 1
+        return; 
+    }
+
+    // A. Ordenamos todos los huecos por su dirección física (de izquierda a derecha en RAM)
+    list_sort(huecos_libres, _ordenar_huecos_por_base);
+
+    // B. Recorremos la lista buscando huecos pegados
+    for (int i = 0; i < list_size(huecos_libres) - 1; i++) {
+        t_hueco* hueco_actual = list_get(huecos_libres, i);
+        t_hueco* hueco_siguiente = list_get(huecos_libres, i + 1);
+
+        // ¿Dónde termina el hueco actual? base + tamaño
+        uint32_t fin_hueco_actual = hueco_actual->base + hueco_actual->tamanio;
+
+        // Si el hueco actual termina exactamente donde empieza el siguiente, los fusionamos
+        if (fin_hueco_actual == hueco_siguiente->base) {
+            
+            // Sumamos el tamaño del hueco siguiente al hueco actual
+            hueco_actual->tamanio += hueco_siguiente->tamanio;
+            
+            // Removemos el hueco siguiente de la lista (porque ya fue absorbido)
+            list_remove(huecos_libres, i + 1);
+            
+            // Liberamos la memoria de la estructura t_hueco que ya no usamos
+            free(hueco_siguiente);
+            i--; 
+        }
+    }
+}
+
+void liberar_segmento_fisico(t_segmento* seg) {
+    
+    t_hueco* nuevo_hueco = malloc(sizeof(t_hueco));
+    
+    nuevo_hueco->base = seg->base;
+    nuevo_hueco->tamanio = seg->tamanio;
+    
+    list_add(huecos_libres, nuevo_hueco);
+    
+    consolidar_huecos_libres();
+}
+
+// ---- FIN DE FINALIZACION DE PROCESOS ----
+
+void actualizar_espacio_hueco(t_hueco* hueco, uint32_t tamanio_ocupado) {
+    
+    // Verifico si el segmento ocupa la totalidad del hueco
+    if (hueco->tamanio == tamanio_ocupado) { // Si se llena por completo
+
+        // Lo sacamos de la lista global pasándole el puntero exacto.
+        list_remove_element(huecos_libres, hueco);
+        free(hueco);
+        
+    } else { // Actualizamos el espacio sobrante.
+
+        // El hueco ahora arranca más adelante (desplazamos la base)
+        hueco->base += tamanio_ocupado;
+        
+        // Reducimos el tamaño disponible del hueco
+        hueco->tamanio -= tamanio_ocupado;
+        
+    }
+}
 
 // ==========================================
 // OPERACIONES DE MEMORIA (MOCK)

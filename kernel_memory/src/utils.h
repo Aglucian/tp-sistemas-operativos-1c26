@@ -65,5 +65,5 @@ pthread_mutex_t mutex_memory_sticks;
 pthread_mutex_t mutex_huecos;
 pthread_mutex_t mutex_procesos;
 pthread_mutex_t mutex_comunicacion_swap;
-pthread_mutex_t mutex_bitmap_swap
+pthread_mutex_t mutex_bitmap_swap;
 #endif

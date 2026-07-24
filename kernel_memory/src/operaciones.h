@@ -28,7 +28,7 @@ typedef struct {
 typedef struct {
     int pid;
     t_registros registros;
-    t_list* tabla_segmentos;
+    t_list* tabla_segmentos; // Segmentos ready/suspendido?
 } t_contexto_ejecucion;
 
 typedef struct {
@@ -55,11 +55,16 @@ typedef enum{
     PROCESO_DES_SUSPENDIDO = 5
 }t_resultado_proceso;
 
+typedef enum{
+  LEER_BLOQUE = 6  
+}t_operacion_bloq;
+
 typedef struct {
     int pid;
     char* path_instrucciones;
     t_list* instrucciones;
     t_contexto_ejecucion* contexto;
+    bool suspendido;
 } t_proceso_memoria;
 
 typedef struct {
@@ -83,6 +88,11 @@ bool registrar_proceso(int pid, const char* path_relativo);
 bool existe_proceso(int pid);
 void atender_creacion_proceso(int socket);
 t_resultado_proceso suspender_proceso(int pid);
+
+void finalizar_proceso_memoria(int pid);
+bool _ordenar_huecos_por_base(void* a, void* b);
+void consolidar_huecos_libres();
+void liberar_segmento_fisico(t_segmento* seg);
 
 t_proceso_memoria* buscar_proceso_por_pid(int pid);
 void atender_creacion_segmento(int socket);
