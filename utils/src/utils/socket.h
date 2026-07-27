@@ -30,20 +30,20 @@ typedef struct{
 
 // codigos de operación
 typedef enum {
+    //entre kernel memory y cpu
     OBTENER_INSTRUCCIONES,
-    OBTENER_ESPACIO_LIBRE,
     LEER_MEMORIA,
     ESCRIBIR_MEMORIA,
     GUARDAR_CONTEXTO,
     OBTENER_CONTEXTO,
+    //entre kernel memory y kernel scheduler
+    OBTENER_ESPACIO_LIBRE,
     CREAR_PROCESO,
     CREAR_SEGMENTO,
-    //entre kernel memory y kernel scheduler
-    MEMORIA_DISPONIBLE,
-    MEMORIA_CORRUPTA,
-    SOLICITAR_DESALOJO_POR_COMPACTACION,
-    COMPACTACION_FINALIZADA,
-    CPU_DESALOJADAS
+    CPU_DESALOJADAS,
+    ELIMINAR_SEGMENTO,
+    LEER_DATOS,
+    ESCRIBIR_DATOS
 } op_code;
 
 int crear_servidor(char*, t_log*);

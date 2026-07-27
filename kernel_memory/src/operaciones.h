@@ -44,10 +44,11 @@ typedef struct {
 } t_segmento_suspendido;
 
 typedef enum {
-    SEGMENTO_CREADO = 0,
-    SIN_MEMORIA = 1,
-    NECESITA_COMPACTACION = 2,
-    ERROR_SEGMENTO = 3
+    SEGMENTO_CREADO,
+    SIN_MEMORIA,
+    NECESITA_COMPACTACION,
+    ERROR_SEGMENTO,
+    SEGMENTO_ELIMINADO
 } t_resultado_segmento;
 
 typedef enum{
@@ -72,6 +73,11 @@ typedef struct {
     uint32_t tamanio;
 } t_hueco;
 
+typedef enum {
+    MEMORIA_LEIDA,
+    MEMORIA_ESCRITA,
+    ERROR_MEMORIA
+} t_resultado_memoria;
 // Bitmap para saber los bloques que estan ocupados en SWAP
 t_bitarray* bitmap_swap;
 void* bitmap_buffer;
@@ -100,6 +106,29 @@ void atender_creacion_segmento(int socket);
 t_resultado_segmento crear_segmento(int pid, int id_segmento, uint32_t tamanio);
 bool existe_segmento(t_proceso_memoria* proceso, int id_segmento);
 t_hueco* seleccionar_hueco(uint32_t tamanio);
+t_hueco* seleccionar_hueco_best_fit(uint32_t tamanio);
+t_hueco* seleccionar_hueco_worst_fit(uint32_t tamanio);
+
+void atender_eliminacion_segmento(int socket);
+t_resultado_segmento eliminar_segmento(int pid,int id_segmento);
+t_segmento* buscar_segmento_por_id(t_proceso_memoria* proceso,int id_segmento);
+
+bool enviar_todo(int socket, const void* datos, size_t tamanio);
+bool recibir_todo(int socket, void* destino, size_t tamanio);
+bool segmento_tiene_menor_base(void* elemento_a, void* elemento_b);
+t_memory_stick* buscar_memory_stick(uint32_t direccion_global);
+bool leer_desde_memory_stick(t_memory_stick* stick,uint32_t direccion_local,uint32_t tamanio,void* destino);
+bool escribir_en_memory_stick(t_memory_stick* stick,uint32_t direccion_local,uint32_t tamanio,const void* datos);
+void* leer_memoria_global(uint32_t direccion_global,uint32_t tamanio);
+bool escribir_memoria_global(uint32_t direccion_global,const void* datos,uint32_t tamanio);
+bool mover_memoria_fisica(uint32_t base_origen,uint32_t base_destino,uint32_t tamanio);
+bool mover_segmento(t_segmento* segmento,uint32_t nueva_base);
+void actualizar_huecos_post_compactacion(uint32_t primera_base_libre);
+bool compactar_memoria(void);
+
+bool traducir_direccion_logica(int pid,uint32_t direccion_logica,uint32_t tamanio,uint32_t* direccion_fisica);
+void atender_lectura_datos(int socket);
+void atender_escritura_datos(int socket);
 
 t_list* obtener_lista_instrucciones(char* path_relativo);
 int mock_obtener_espacio_libre(void);

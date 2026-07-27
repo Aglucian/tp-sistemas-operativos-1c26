@@ -39,6 +39,7 @@ typedef struct {
     int socket;
     uint32_t tamanio;
     uint32_t base_global;
+    pthread_mutex_t mutex_socket;
 } t_memory_stick;
 
 

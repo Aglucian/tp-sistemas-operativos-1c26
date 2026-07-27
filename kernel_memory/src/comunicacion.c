@@ -49,7 +49,32 @@ void atender_peticion_kernel_scheduler(int cod_op, int socket, t_log* logger) {
         case CREAR_SEGMENTO: { //necesitamos: PID + ID del segmento + tamaño
             atender_creacion_segmento(socket);
             break;
+        }
 
+        case ELIMINAR_SEGMENTO: { //necesitamos: PID + ID del segmento a eliminar
+            atender_eliminacion_segmento(socket);
+            break;
+        }
+
+        case CPU_DESALOJADAS: {
+            op_code respuesta;
+
+            if (compactar_memoria()) {
+                respuesta = COMPACTACION_FINALIZADA;
+                send(socket,&respuesta,sizeof(op_code),0);
+            } else {
+                log_error(logger,"No se pudo completar la compactación");
+            }
+
+            break;
+        }
+
+        case LEER_DATOS:{ //necesitamos: PID + dirección lógica + tamaño
+            atender_lectura_datos(socket);
+        }
+
+        case ESCRIBIR_DATOS: { //necesitamos: PID + dirección lógica + tamaño + bytes
+            atender_escrituta_datos(socket);
         }
 
         default:
@@ -239,13 +264,17 @@ void registrar_memory_stick(int socket, uint32_t tamanio) {
         return;
     }
 
-    pthread_mutex_lock(&mutex_memory_sticks);
-
     memory_stick->socket = socket;
-    memory_stick->base_global = tamanio_memoria_total;
     memory_stick->tamanio = tamanio;
 
+    pthread_mutex_init(&memory_stick->mutex_socket,NULL);
+
+    pthread_mutex_lock(&mutex_memory_sticks);
+
+    memory_stick->base_global = tamanio_memoria_total;
+
     list_add(memory_sticks, memory_stick);
+    
     tamanio_memoria_total += tamanio;
 
     pthread_mutex_unlock(&mutex_memory_sticks);
