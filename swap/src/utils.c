@@ -1,5 +1,6 @@
 #include "main.h"
 
+//Lee los campos de t_config_swap desde el archivo de configuracion. Los numericos usan config_get_int_value.
 t_config_swap cargar_configuracion(t_config* config)
 {
     t_config_swap config_swap;

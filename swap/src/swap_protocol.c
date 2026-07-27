@@ -43,6 +43,7 @@ typedef struct {
 extern t_swap_state* g_swap_state;
 extern t_log*        logger;
 
+//Asigna bloques al pid con los datos recibidos y responde con OP_SWAP_SUSPEND_ACK.
 void swap_atender_suspend(int socket_km, uint32_t pid, uint32_t tamanio, void* datos)
 {
     if (g_swap_state == NULL || datos == NULL) return;
@@ -53,6 +54,7 @@ void swap_atender_suspend(int socket_km, uint32_t pid, uint32_t tamanio, void* d
     enviar_mensaje(socket_km, OP_SWAP_SUSPEND_ACK, &respuesta, sizeof(respuesta));
 }
 
+//Lee los datos del pid desde swap y responde con OP_SWAP_UNSUSPEND_RESULT.
 void swap_atender_unsuspend(int socket_km, uint32_t pid)
 {
     if (g_swap_state == NULL) return;
@@ -80,6 +82,7 @@ void swap_atender_unsuspend(int socket_km, uint32_t pid)
     free(respuesta);
 }
 
+//Libera todos los bloques del pid y responde con OP_SWAP_FREE_ACK.
 void swap_atender_free(int socket_km, uint32_t pid)
 {
     if (g_swap_state == NULL) return;
@@ -90,6 +93,7 @@ void swap_atender_free(int socket_km, uint32_t pid)
     enviar_mensaje(socket_km, OP_SWAP_FREE_ACK, &respuesta, sizeof(respuesta));
 }
 
+//Loop principal: recibe opcodes de KM y dispatcha a los handlers correspondientes.
 void* swap_loop_servicio(void* arg)
 {
     int socket_km = (int)(intptr_t) arg;

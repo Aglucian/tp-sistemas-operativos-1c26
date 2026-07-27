@@ -6,6 +6,7 @@ extern t_log* logger;
 
 #define SWAP_HEADER_SIZE sizeof(t_bloque_header)
 
+//Abre/crea el archivo de swap, dimensiona con ftruncate, mapea con mmap y crea la tabla de bloques en memoria.
 t_swap_state* swap_inicializar(t_config_swap* cfg)
 {
     t_swap_state* st = malloc(sizeof(t_swap_state));
@@ -87,11 +88,13 @@ t_swap_state* swap_inicializar(t_config_swap* cfg)
     return st;
 }
 
+//Calcula el offset dentro del mmap donde empiezan los datos de un bloque (saltea el header de 8 bytes).
 static size_t _offset_datos(size_t indice_bloque, size_t block_size)
 {
     return indice_bloque * block_size + SWAP_HEADER_SIZE;
 }
 
+//First-Fit: asigna N bloques consecutivos al pid copiando los datos. Rollback si no hay espacio suficiente.
 int swap_asignar_bloque(t_swap_state* st, uint32_t pid, uint32_t tamanio, void* datos)
 {
     if (st == NULL || datos == NULL) return -1;
@@ -155,6 +158,7 @@ int swap_asignar_bloque(t_swap_state* st, uint32_t pid, uint32_t tamanio, void* 
     return 0;
 }
 
+//Marca como libres todos los bloques cuyo pid coincide. Retorna -1 si no encontro ninguno.
 int swap_liberar_pid(t_swap_state* st, uint32_t pid)
 {
     if (st == NULL) return -1;
@@ -177,6 +181,7 @@ int swap_liberar_pid(t_swap_state* st, uint32_t pid)
     return 0;
 }
 
+//Lee y concatena los datos de todos los bloques del pid. Asigna *datos_out con malloc (caller hace free).
 int swap_leer_pid(t_swap_state* st, uint32_t pid, void** datos_out, uint32_t* tamanio_out)
 {
     if (st == NULL || datos_out == NULL || tamanio_out == NULL) return -1;
@@ -214,6 +219,7 @@ int swap_leer_pid(t_swap_state* st, uint32_t pid, void** datos_out, uint32_t* ta
     return 0;
 }
 
+//Libera mmap, cierra fd y libera la struct t_swap_state.
 void swap_destruir(t_swap_state* st)
 {
     if (st == NULL) return;

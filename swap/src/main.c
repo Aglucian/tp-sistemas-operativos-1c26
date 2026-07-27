@@ -10,6 +10,7 @@ t_log*        logger;
 t_swap_state* g_swap_state = NULL;
 t_config_swap g_config_swap;
 
+//Signal handler: libera recursos del swap y sale.
 static void _cleanup(int signum)
 {
     if (logger) {
@@ -20,6 +21,7 @@ static void _cleanup(int signum)
     _exit(EXIT_SUCCESS);
 }
 
+//Inicializa SWAP, conecta a KM, hace handshake y entra al loop de servicio.
 int main(int argc, char* argv[])
 {
     if (argc < 2) {
