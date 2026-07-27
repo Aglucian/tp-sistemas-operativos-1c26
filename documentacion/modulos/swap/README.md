@@ -2,74 +2,154 @@
 
 > Documentación técnica del módulo SWAP. Describe la implementación actual, su interacción con los demás módulos y lo que falta para completarlo.
 
+> **Última actualización**: 2026-07-17 — servicio completo implementado.
+
 ---
 
 ## 1. Funcionamiento interno
 
 ### 1.1 Inicialización (`main.c`)
 
-> ⚠️ **Estado**: el módulo SWAP está en estado **embrionario**. El `main.c` actual es un placeholder de ~48 líneas. Casi todo lo descrito a continuación es lo que **debería** hacer, no lo que hace hoy.
+1. **Parseo de argumentos de línea de comandos**: `[archivo_config]`. Aborta con `EXIT_FAILURE` si falta.
 
-1. **Bug**: el path del config está **hardcodeado** a `"cpu.config"` (`main.c:12`). Debería ser `argv[1]`.
+2. **Creación del logger** (`swap.log` con módulo `SWAP`). Si retorna NULL, aborta.
 
-2. **Bug**: el nombre del logger está hardcodeado a `"cpu"` (`main.c:11`). Debería ser `"SWAP"` o `argv[2]`.
+3. **Registro de signal handlers** para `SIGINT` y `SIGTERM` (cleanup con `munmap` + `close`).
 
-3. **Creación del logger** (`cpu.log` con módulo `cpu` — debería ser `swap.log` con módulo `SWAP`).
+4. **Carga de configuración** desde `argv[1]`. Si retorna NULL, aborta.
 
-4. **Carga de configuración** desde `"cpu.config"` (debería ser `argv[1]`).
-   - Hoy se cargan: `IP_KERNEL_MEMORY`, `PUERTO_KERNEL_MEMORY`, `LOG_LEVEL`, `SWAP_FILE`, `SWAP_FILE_SIZE`, `BLOCK_SIZE`.
+5. **Inicialización de SWAP** con `swap_inicializar`:
+   - `open(SWAP_FILE_PATH, O_RDWR | O_CREAT, 0600)`.
+   - `ftruncate(fd, SWAP_FILE_SIZE)` solo si el tamaño no coincide.
+   - `mmap(NULL, SWAP_FILE_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)`.
+   - Valida `block_size > sizeof(t_bloque_header)` (evita underflow).
+   - Valida `SWAP_FILE_SIZE % BLOCK_SIZE == 0` (evita división no entera).
+   - Crea tabla de bloques en memoria con `cantidad_bloques = SWAP_FILE_SIZE / BLOCK_SIZE`.
 
-5. **Conexión a Kernel Memory** (rol cliente):
-   - `iniciar_conexion(IP_KERNEL_MEMORY, PUERTO_KERNEL_MEMORY)`.
-   - `handshake_cliente(conexion, logger)` con magic 99 (legacy).
-   - **`liberar_conexion(conexion)` y `return 0`** — el módulo **se cierra inmediatamente** después del handshake. No hay loop, no hay manejo de peticiones.
+6. **Conexión a Kernel Memory** (rol cliente):
+   - `crear_conexion(IP_KERNEL_MEMORY, PUERTO_KERNEL_MEMORY)` (protocolo nuevo).
+   - `handshake_client(socket, OP_HANDSHAKE_SWAP, NULL, 0, logger)` con `OP_ACK` como respuesta.
+   - Si falla, aborta.
 
-> En la práctica, el SWAP actual solo se conecta a KM y se desconecta. No implementa ningún servicio.
+7. **Loop de servicio** con `swap_loop_servicio`:
+   - Recibe opcodes con `recibir_mensaje`.
+   - Dispatcha según el opcode: `OP_SWAP_SUSPEND`, `OP_SWAP_UNSUSPEND`, `OP_SWAP_FREE`.
 
-### 1.2 Bucle principal
+8. **Cleanup** post-loop: `cerrar_conexion`, `swap_destruir` (munmap + close), `config_destroy`, `log_destroy`.
 
-**No existe**. El programa termina con `return 0` después del handshake. No hay hilo de accept, no hay loop de servicio, no hay manejo de peticiones.
+### 1.2 Loop principal
 
-### 1.3 Estructura `t_config_swap`
+```
+main
+├── parse argv[1] (ruta config)
+├── crear logger
+├── registrar SIGINT/SIGTERM
+├── leer config
+├── swap_inicializar
+│   ├── open archivo
+│   ├── ftruncate a SWAP_FILE_SIZE
+│   ├── mmap el archivo
+│   └── crear tabla de bloques
+├── crear_conexion a KM
+├── handshake_client con OP_HANDSHAKE_SWAP
+├── swap_loop_servicio
+│   ├── while (1):
+│   │   ├── recibir_mensaje
+│   │   ├── switch (opcode):
+│   │   │   ├── OP_SWAP_SUSPEND → swap_atender_suspend
+│   │   │   ├── OP_SWAP_UNSUSPEND → swap_atender_unsuspend
+│   │   │   ├── OP_SWAP_FREE → swap_atender_free
+│   │   │   └── default → log warning
+│   │   └── free(payload)
+│   └── (al desconectar KM, sale del loop)
+├── cerrar_conexion
+├── swap_destruir (munmap + close)
+└── log_destroy
+```
+
+### 1.3 Almacenamiento de SWAP
+
+**Archivo binario en disco** mapeado a memoria (`mmap`):
+
+```
+Archivo: SWAP_FILE_PATH (ej: /tmp/tp_so_swapfile.bin)
+Tamaño:  SWAP_FILE_SIZE bytes (ej: 2048)
+Bloques: SWAP_FILE_SIZE / BLOCK_SIZE (ej: 32 bloques de 64 bytes)
+
+Cada bloque:
+  [pid (4 bytes)] [tamanio (4 bytes)] [datos (56 bytes)]
+                    ▲ header en memoria
+                    datos en mmap
+```
+
+**Header de bloque** (en memoria, NO en disco):
+- `pid` (uint32_t): 0 = libre, otro = ocupado.
+- `tamanio` (uint32_t): bytes ocupados de datos.
+
+**Datos** (en mmap): hasta `BLOCK_SIZE - 8` bytes. Si un proceso necesita más, usa N bloques consecutivos con el mismo `pid`.
+
+### 1.4 Estructura `t_config_swap`
 
 ```c
 typedef struct {
     char* ip_kernel_memory;
     char* puerto_kernel_memory;
+    int   swap_file_size;     // Tamaño total del archivo (bytes)
+    int   block_size;         // Tamaño de bloque (bytes)
     char* log_level;
-    char* swap_file_path;     // Path al archivo binario de swap
-    char* swap_file_size;     // Tamaño total del archivo (en bytes)
-    char* block_size;         // Tamaño de bloque (en bytes)
+    char* swap_file_path;
 } t_config_swap;
 ```
 
-> **Bug en `t_config_swap`**: los campos `swap_file_size` y `block_size` son **`char*`** cuando deberían ser **`int`** (o `size_t`). `config_get_string_value` retorna string, y después se intenta usar como número. **No se valida el tamaño ni el bloque en ningún lado.**
+### 1.5 Estructura `t_swap_state`
 
-### 1.4 Almacenamiento de swap
+```c
+typedef struct {
+    int        fd;
+    void*      map;              // mmap
+    size_t     tamanio_total;
+    size_t     block_size;
+    size_t     cantidad_bloques;
+    t_bloque_header* bloques;   // tabla en memoria
+} t_swap_state;
+```
 
-**Hoy no implementado**. El spec define:
-- Archivo binario en `SWAP_FILE_PATH` (típicamente `/tmp/tp_so_swapfile.bin`).
-- Tamaño total `SWAP_FILE_SIZE` (ej: 2048 bytes).
-- Bloques de `BLOCK_SIZE` bytes (ej: 64 bytes → 32 bloques total).
+### 1.6 Algoritmo de asignación: **First-Fit**
 
-**Diseño esperado**:
-- `open(SWAP_FILE_PATH, O_RDWR | O_CREAT)` para crear/abrir el archivo.
-- `ftruncate(fd, SWAP_FILE_SIZE)` para dimensionar.
-- `mmap(...)` para tener un puntero directo al archivo.
-- Cada bloque tiene un header con `pid + estado (libre/ocupado) + checksum`.
-- Los procesos se persisten byte a byte en bloques asignados.
+```
+swap_asignar_bloque(st, pid, tamanio, datos):
+  bytes_restantes = tamanio
+  datos_offset = 0
+  indices_asignados = []
 
-### 1.5 Operaciones esperadas
+  for i in 0..cantidad_bloques while bytes_restantes > 0:
+    if bloques[i].pid != 0: continue  // bloque ocupado
 
-El SWAP debería implementar las siguientes operaciones (definidas en `kernel_scheduler/src/comunicacion.h`):
+    chunk = min(bytes_restantes, block_size - 8)
+    memcpy(mmap + i*block_size + 8, datos + datos_offset, chunk)
+    bloques[i] = { pid, chunk }
+    indices_asignados.add(i)
+    datos_offset += chunk
+    bytes_restantes -= chunk
 
-| Opcode | Operación |
+  if bytes_restantes > 0:
+    // ROLLBACK: liberar todos los índices asignados
+    for j in indices_asignados:
+      bloques[j] = { 0, 0 }
+    return -1
+
+  return 0
+```
+
+### 1.7 Operaciones implementadas
+
+| Función | Descripción |
 |---|---|
-| `OPCODE_SUSPEND_PROCESS` | Persistir un proceso a disco (liberar memoria, escribir a swap). |
-| `OPCODE_UNSUSPEND_PROCESS` | Leer un proceso de disco (reservar memoria, copiar de swap). |
-| `OPCODE_UNSUSPEND_RESULT` | Confirmar el resultado de un dessuspend. |
-
-> **Ninguna de estas está implementada en el SWAP actual.**
+| `swap_inicializar(cfg)` | Abre archivo, ftruncate, mmap, crea tabla de bloques. |
+| `swap_asignar_bloque(st, pid, tamanio, datos)` | First-Fit con rollback. |
+| `swap_liberar_pid(st, pid)` | Marca todos los bloques del pid como libres. |
+| `swap_leer_pid(st, pid, &datos, &tamanio)` | Lee todos los bloques del pid y concatena. |
+| `swap_destruir(st)` | munmap, close, free. |
 
 ---
 
@@ -78,60 +158,65 @@ El SWAP debería implementar las siguientes operaciones (definidas en `kernel_sc
 ### 2.1 Diagrama de conexiones
 
 ```
-   [ Kernel Memory ]◄──── socket_swap (1, cliente)
+   [ Kernel Memory ]◄──── socket_km (1, cliente)
                                 ▲
-                                │ PROTOCOLO LEGACY (magic 99)
+                                │ PROTOCOLO NUEVO (header 8 bytes)
                                 │
                           [ SWAP ]
-                          (estado actual: solo handshake,
-                           sin servicio real)
+                          (servicio completo)
 ```
 
-### 2.2 SWAP ↔ Kernel Memory (legacy)
+### 2.2 SWAP ↔ Kernel Memory (protocolo nuevo)
 
-**Handshake** (legacy `socket.c`):
-1. SWAP → KM: `int32_t magic = 99` (1 send).
-2. KM → SWAP: `int32_t result` (1 send).
-3. SWAP: `liberar_conexion(conexion)` — cierra inmediatamente.
+**Handshake**:
+1. SWAP → KM: `OP_HANDSHAKE_SWAP` (0x0006) + payload vacío.
+2. KM → SWAP: `OP_ACK` (0x00FF).
+3. Si falla, SWAP aborta.
 
-**Hoy**: no hay más comunicación. SWAP no recibe ni envía ningún opcode.
+**Opcodes** (rango 0x06xx):
 
-**Esperado** (cuando se implemente):
+| Opcode | Valor | Dirección | Payload |
+|---|---|---|---|
+| `OP_SWAP_SUSPEND` | 0x0601 | KM → SWAP | `t_suspend_request{pid, tamanio, datos[]}` |
+| `OP_SWAP_SUSPEND_ACK` | 0x0602 | SWAP → KM | `t_suspend_ack{pid, exito}` |
+| `OP_SWAP_UNSUSPEND` | 0x0603 | KM → SWAP | `t_unsuspend_request{pid}` |
+| `OP_SWAP_UNSUSPEND_RESULT` | 0x0604 | SWAP → KM | `t_unsuspend_result{pid, exito, tamanio, datos[]}` |
+| `OP_SWAP_FREE` | 0x0605 | KM → SWAP | `t_free_request{pid}` |
+| `OP_SWAP_FREE_ACK` | 0x0606 | SWAP → KM | `t_free_ack{pid, exito}` |
 
-| Dirección | Opcode | Payload |
-|---|---|---|
-| KM → SWAP | `OPCODE_SUSPEND_PROCESS` | `t_suspender_proceso{pid}` |
-| KM → SWAP | `OPCODE_UNSUSPEND_PROCESS` | `t_dessuspender_proceso{pid}` |
-| SWAP → KM | `OPCODE_UNSUSPEND_RESULT` | `t_dessuspender_resultado{pid, exito}` |
-
-> **Hoy**: `kernel_memory/src/comunicacion.c:6-16` implementa el `atender_hilo_swap` que solo acepta la conexión y sale. No procesa opcodes. Y `kernel_scheduler` no tiene opcodes para enviar a SWAP — debe ser KM quien coordine.
-
-### 2.3 Flujo esperado de suspensión (no implementado)
+### 2.3 Flujo de suspensión
 
 ```
 1. Proceso en estado BLOCKED excede suspension_timeout
 2. KS detecta y manda OPCODE_SUSPEND_PROCESS a KM
 3. KM elige un MS con espacio, copia páginas a MS
-4. KM manda OPCODE_SUSPEND_PROCESS(pid) a SWAP
-5. SWAP asigna un bloque libre en SWAP_FILE
-6. SWAP escribe el estado del proceso (PC, registros, segmentos) en el bloque
-7. SWAP → KM: ACK
-8. KM → KS: ACK
-9. KS cambia estado del proceso a SUSPENDED_BLOCKED
+4. KM → SWAP: OPCODE_SUSPEND_PROCESS(pid, tamanio, datos[])
+5. SWAP: swap_asignar_bloque(pid, tamanio, datos) — First-Fit
+6. SWAP → KM: OPCODE_SUSPEND_ACK(pid, exito=1)
+7. KM → KS: ACK
+8. KS cambia estado del proceso a SUSPENDED_BLOCKED
 ```
 
-### 2.4 Flujo esperado de dessuspensión (no implementado)
+### 2.4 Flujo de dessuspensión
 
 ```
 1. Llega momento de ressucitar un proceso
 2. KM elige un MS con espacio, lee páginas de SWAP
-3. KM manda OPCODE_UNSUSPEND_PROCESS(pid) a SWAP
-4. SWAP busca el bloque con ese pid
-5. SWAP lee el estado del proceso del bloque
-6. SWAP → KM: OPCODE_UNSUSPEND_RESULT(pid, exito=1)
-7. KM restaura el contexto en MS
-8. KM → KS: ACK
-9. KS cambia estado del proceso a SUSPENDED_READY o BLOCKED
+3. KM → SWAP: OPCODE_UNSUSPEND_PROCESS(pid)
+4. SWAP: swap_leer_pid(pid, &datos, &tamanio) — concatena bloques
+5. SWAP → KM: OPCODE_UNSUSPEND_RESULT(pid, exito=1, tamanio, datos[])
+6. KM restaura el contexto en MS
+7. KM → KS: ACK
+8. KS cambia estado del proceso a SUSPENDED_READY o BLOCKED
+```
+
+### 2.5 Flujo de liberación
+
+```
+1. Proceso termina (EXIT) o es compactado
+2. KM → SWAP: OPCODE_SWAP_FREE(pid)
+3. SWAP: swap_liberar_pid(pid) — marca todos los bloques del pid como libres
+4. SWAP → KM: OPCODE_SWAP_FREE_ACK(pid, exito=1)
 ```
 
 ---
@@ -140,54 +225,50 @@ El SWAP debería implementar las siguientes operaciones (definidas en `kernel_sc
 
 ### 3.1 Funcionalidad core
 
-| Item | Descripción | Prioridad |
+| Item | Descripción | Estado |
 |---|---|---|
-| **Bug: path del config hardcodeado** | `main.c:12` usa `"cpu.config"`. Debe usar `argv[1]`. | ALTA |
-| **Bug: nombre del logger hardcodeado** | `main.c:11` usa `"cpu"`. Debe usar `argv[2]` o `"SWAP"`. | ALTA |
-| **Bug: `t_config_swap` con tipos incorrectos** | `swap_file_size` y `block_size` son `char*` cuando deberían ser `int`. | ALTA |
-| **Bug: SWAP se cierra después del handshake** | No hay loop de servicio. Después de `liberar_conexion`, el módulo termina. | **BLOQUEANTE** |
-| **Loop de servicio** | Después del handshake, entrar en `while(1)` que recibe opcodes de KM. | **BLOQUEANTE** |
-| **Apertura del archivo de swap** | `open(SWAP_FILE_PATH, O_RDWR \| O_CREAT)` + `ftruncate` + `mmap`. | **BLOQUEANTE** |
-| **Tabla de bloques** | Llevar registro de bloques libres/ocupados. Algoritmo de asignación (FIRST, BEST, etc.). | **BLOQUEANTE** |
-| **`OPCODE_SUSPEND_PROCESS`** | Handler: serializar el estado del proceso, escribir al bloque asignado, retornar ACK. | **BLOQUEANTE** |
-| **`OPCODE_UNSUSPEND_PROCESS`** | Handler: buscar bloque con el pid, leer, retornar `OPCODE_UNSUSPEND_RESULT`. | **BLOQUEANTE** |
-| **`OPCODE_UNSUSPEND_RESULT`** | Envío a KM con `exito=1` o `exito=0`. | **BLOQUEANTE** |
-| **Migrar al protocolo nuevo** | SWAP usa legacy (magic 99). Migrar a `handshake_client` con header de 8 bytes. | **BLOQUEANTE** |
-| **Reemplazar `iniciar_conexion`** | Hoy usa la legacy. Migrar a `crear_conexion` + `handshake_client` del nuevo protocolo. | **BLOQUEANTE** |
+| **Servicio de persistencia** | ✅ Implementado: open + ftruncate + mmap + tabla de bloques + First-Fit | — |
+| **Loop de servicio** | ✅ Implementado: dispatcha SUSPEND/UNSUSPEND/FREE | — |
+| **Algoritmo First-Fit** | ✅ Implementado con rollback si no hay espacio | — |
+| **Compactación** | `OPCODE_COMPACT_REQUEST` no implementado. Queda para KM migrado. | BAJA |
+| **Checksum en bloques** | Para detectar corrupción del swap | BAJA |
 
 ### 3.2 Robustez y mejoras
 
-| Item | Descripción | Prioridad |
-|---|---|---|
-| **Validación de logger NULL** | `iniciar_logger` no se valida. | BAJA |
-| **Validación de config NULL** | `iniciar_config` retorna NULL si no existe el archivo. Hoy no se valida. | BAJA |
-| **Validación de `SWAP_FILE_PATH`** | Si el path no es escribible, abortar. | MEDIA |
-| **Validación de `SWAP_FILE_SIZE` y `BLOCK_SIZE`** | Hoy son strings, no se pueden validar. Convertir a `int` en `cargar_configuracion`. | ALTA |
-| **Manejo de EINTR** | `recv` no reintenta en EINTR. | BAJA |
-| **Manejo de señales (SIGINT, SIGTERM)** | No hay handler. Ctrl+C mata sin `munmap` ni `close(fd)`. La memoria mapeada queda colgada. | MEDIA |
-| **Checksum en bloques** | Para detectar corrupción del swap. | BAJA |
-| **Recuperación de errores de I/O** | Si `read()`/`write()` falla a mitad, dejar el bloque marcado como inconsistente. | BAJA |
-| **Lock de archivo** | Si hay múltiples SWAP (no debería, pero por las dudas), lockear. | BAJA |
+**Implementado** (ver [sección 6](#6-robustez-implementada)):
+- ✅ Validación de logger NULL
+- ✅ Validación de config NULL
+- ✅ Validación de `block_size > sizeof(t_bloque_header)` (evita underflow)
+- ✅ Validación de `SWAP_FILE_SIZE % BLOCK_SIZE == 0` (evita división no entera)
+- ✅ Validación de `SWAP_FILE_PATH` (open falla → abort)
+- ✅ Manejo de señales (SIGINT, SIGTERM) con cleanup completo
+- ✅ Primer-Fit con rollback (libera bloques asignados si no hay espacio)
+
+**Pendiente**:
+- **Manejo de EINTR**: `recibir_mensaje` ya reintenta en EINTR (reutiliza la lógica del CPU). No requiere cambios adicionales.
+- **Recuperación de errores de I/O**: si `read()`/`write()` falla a mitad, dejar el bloque marcado como inconsistente. **BAJA**.
+- **Lock de archivo**: si hay múltiples SWAP (no debería, pero por las dudas), lockear. **BAJA**.
+- **Log level del config**: se lee pero no se aplica. **BAJA**.
 
 ### 3.3 Integración con otros módulos
 
-| Item | Descripción | Prioridad |
+| Item | Descripción | Estado |
 |---|---|---|
-| **Migrar SWAP al protocolo nuevo** | SWAP usa legacy (magic 99). KM usa legacy. CPU/KS usan nuevo. **No se van a entender.** | **BLOQUEANTE** |
-| **Coordinación con KM para suspender/dessuspender** | KM no implementa `OPCODE_SUSPEND_PROCESS` ni `OPCODE_UNSUSPEND_PROCESS` (`comunicacion.c:6-16` solo acepta la conexión y sale). | **BLOQUEANTE** |
+| ✅ **Migrar SWAP al protocolo nuevo** | Implementado. Usa `enviar_mensaje`/`recibir_mensaje` con header de 8 bytes y opcodes `OP_SWAP_*`. | — |
+| **Coordinación con KM** | KM debe migrar al protocolo nuevo para poder enviar `OP_SWAP_SUSPEND`/`UNSUSPEND`/`FREE`. Hoy KM solo acepta la conexión con SWAP y sale (`comunicacion.c:6-16`). | **BLOQUEANTE** |
 | ✅ **CPU ya usa protocolo nuevo** | — | — |
 | ✅ **KS ya migrado** | — | — |
-| ⏳ **KM pendiente** | KM usa protocolo legacy. | **BLOQUEANTE** |
+| ⏳ **KM pendiente** | KM aún usa protocolo legacy. | **BLOQUEANTE** |
 | ⏳ **MS pendiente** | MS usa protocolo custom. | **BLOQUEANTE** |
 
 ### 3.4 Testing y logging
 
 | Item | Descripción | Prioridad |
 |---|---|---|
-| **Tests de asignación de bloques** | No hay tests automatizados. | BAJA |
+| **Tests de asignación de bloques** | Tests unitarios de First-Fit, rollback, multi-bloque. | BAJA |
 | **Tests de persistencia** | Verificar que el contenido escrito a swap se puede leer idéntico. | BAJA |
 | **Tests de recuperación de errores** | Simular fallos de disco y verificar recovery. | BAJA |
-| **Logs obligatorios del spec** | `"## (PID) - Suspendido a swap"`, `"## (PID) - Dessuspendido de swap"`. | BAJA |
+| **Logs obligatorios del spec** | Ya implementados: `"## (PID) - Proceso suspendido a swap"`, `"## (PID) - Proceso restaurado de swap"`, `"## (PID) - Proceso removido de swap"`. | ✅ |
 
 ---
 
@@ -195,18 +276,48 @@ El SWAP debería implementar las siguientes operaciones (definidas en `kernel_sc
 
 | Categoría | Items | Estado |
 |---|---|---|
-| Funcionalidad core del SWAP | 12 | **0 implementados** — solo handshake stub |
-| Robustez | 9 | 0 implementados, 2 ALTA (tipos incorrectos, hardcoded paths) |
-| Integración con otros módulos | 5 | **3 BLOQUEANTES** (SWAP, KM, MS) — CPU/KS ya migrados |
-| Testing/logs | 4 | Sin tests, logging parcial |
+| Funcionalidad core del SWAP | 5 | 4 implementados, 1 pendiente (compactación) |
+| Robustez | 9 | 6 implementados, 3 pendientes (BAJA) |
+| Integración con otros módulos | 5 | **2 BLOQUEANTES** (KM, MS) — SWAP ya migrado, CPU/KS OK |
+| Testing/logs | 4 | Logs OK, tests pendientes |
 
-**El SWAP está en estado de placeholder.** El módulo se conecta a KM, hace handshake, y se cierra. No implementa ninguna operación real. Es el módulo con mayor deuda técnica del proyecto.
+**El SWAP está listo para correr en aislamiento.** Falta que KM migre al protocolo nuevo para poder comunicarse.
 
 ---
 
 ## 6. Robustez implementada
 
-**Ninguna robustez implementada todavía.** Ver [sección 3.2](#32-robustez-y-mejoras) para la lista de pendientes.
+### 6.1 Validaciones de inicialización
+
+- **Logger NULL** (`main.c`): si `iniciar_logger` retorna NULL, aborta con `EXIT_FAILURE`.
+- **Config NULL** (`main.c`): si `iniciar_config` retorna NULL, log error y aborta.
+- **Validación de `block_size`** (`swap_ops.c:swap_inicializar`): si `block_size <= sizeof(t_bloque_header)` (8 bytes), log error y retorna NULL. Evita underflow de `size_t`.
+- **Validación de `SWAP_FILE_SIZE`** (`swap_ops.c:swap_inicializar`): si `SWAP_FILE_SIZE % BLOCK_SIZE != 0`, log error y retorna NULL. Evita división no entera.
+- **Validación de `SWAP_FILE_PATH`** (`swap_ops.c:swap_inicializar`): si `open` falla, log error y retorna NULL.
+
+### 6.2 Manejo de errores
+
+- **Rollback en First-Fit** (`swap_ops.c:swap_asignar_bloque`): si no hay espacio suficiente para asignar todos los bloques, libera los ya asignados y retorna -1.
+- **Validación de payload demasiado chico** (`swap_protocol.c`): si el payload de un opcode es menor que el struct esperado, log warning y no procesa.
+- **Opcode desconocido** (`swap_protocol.c`): log warning y sigue.
+
+### 6.3 Manejo de señales
+
+El SWAP captura `SIGINT` (Ctrl+C) y `SIGTERM`. Al recibir una señal:
+- `munmap` del archivo mapeado.
+- `close(fd)`.
+- `free` de la tabla de bloques.
+- `free` de la struct `t_swap_state`.
+- `log_destroy`.
+- `_exit(EXIT_SUCCESS)`.
+
+### 6.4 Logs obligatorios (cumplidos)
+
+| Log | Mensaje |
+|---|---|
+| `## (PID) - Proceso suspendido a swap (tamanio=N, bloques=M)` | Después de `swap_asignar_bloque` exitoso |
+| `## (PID) - Proceso restaurado de swap (tamanio=N)` | Después de `swap_leer_pid` exitoso |
+| `## (PID) - Proceso removido de swap (N bloques liberados)` | Después de `swap_liberar_pid` exitoso |
 
 ---
 
@@ -220,18 +331,22 @@ swap/
 ├── bin/                      # Binario compilado
 ├── obj/                      # Objetos intermedios
 └── src/
-    ├── main.c                # Placeholder de ~48 líneas
-    └── main.h                # t_config_swap (con tipos incorrectos)
+    ├── main.c                # Inicialización, handshake, loop
+    ├── main.h                # t_config_swap, t_swap_state, prototipos
+    ├── utils.c                # cargar_configuracion
+    ├── swap_ops.c             # Lógica de bloques (First-Fit)
+    ├── swap_ops.h             # (no creado, prototipos en main.h)
+    ├── swap_protocol.c        # Handlers de opcodes
+    └── (swap_protocol.h en main.h)
 ```
 
 **Notas arquitectónicas**:
-- Usa `<utils/socket.h>` legacy (no `<utils/comunicacion_utils.h>`). El handshake es magic 99.
-- El módulo está en estado **embrionario**: solo handshake y exit.
-- Hay **múltiples bugs estructurales** que deben corregirse antes de implementar el servicio real:
-  - Path del config hardcodeado.
-  - Logger name hardcodeado.
-  - `swap_file_size` y `block_size` son `char*` (deberían ser `int`).
-  - El programa termina inmediatamente después del handshake.
+- Usa `<utils/comunicacion_utils.h>` para el protocolo nuevo (header de 8 bytes, `enviar_mensaje`/`recibir_mensaje`, `handshake_client`).
+- **Multi-threaded**: no. Single-threaded. El loop de servicio es secuencial. Si se quiere multi-threaded, agregar `pthread_mutex_t` para la tabla de bloques.
+- **Persistencia a archivo** via `mmap` (lectura/escritura eficiente, sin copia intermedia). El archivo se crea con `O_RDWR | O_CREAT` y se dimensiona con `ftruncate` solo si el tamaño no coincide.
 - **No hay tests automatizados** ni suite de integración.
-- El archivo de swap (`SWAP_FILE_PATH`) **no se crea ni se abre** en el código actual. Cuando se implemente, hay que decidir entre `fopen` + `fread/fwrite` o `open` + `mmap` (más eficiente para accesos aleatorios).
-- El spec original define el SWAP como persistencia a disco de procesos suspendidos. El diseño real se hará cuando se implemente el handler `OPCODE_SUSPEND_PROCESS`.
+- **Algoritmo First-Fit** es simple y suficiente para SWAP. Si se quiere mejor utilización, cambiar a Best-Fit o Buddy-System.
+- **Checksum no implementado**: si el archivo se corrompe, SWAP no se entera. Agregar más adelante.
+- **Recovery no implementado**: si SWAP se cae durante una escritura, el archivo puede quedar inconsistente. Agregar más adelante.
+- **Compactación no implementada**: `OPCODE_COMPACT_REQUEST` queda para cuando KM migre.
+- **Estructura de archivos**: `swap_ops.h` y `swap_protocol.h` no se crearon como archivos separados; sus declaraciones están en `main.h`. Esto se puede refactorizar si se quiere más modularidad.
