@@ -16,7 +16,10 @@ void* atender_hilo_kernel_scheduler(void* arg);
 void atender_peticion_kernel_scheduler(int cod_op, int socket_actual, t_log* logger);
 
 void* atender_cliente_cpu(void* arg);
-void atender_peticion_cpu(int cod_op, int socket_actual, t_log* logger);
+bool atender_peticion_cpu(uint32_t cod_op,const void* payload,uint32_t payload_size,int socket_actual,t_log* logger);
+bool atender_handshake_cpu(int socket_cpu,const void* payload,uint32_t payload_size);
+bool recibir_mensaje_cpu(int socket_cpu,uint32_t* opcode,void** payload,uint32_t* payload_size);
+bool enviar_mensaje_cpu(int socket_cpu,uint32_t opcode,const void* payload,uint32_t payload_size);
 
 void* atender_hilo_swap(void* arg);
 

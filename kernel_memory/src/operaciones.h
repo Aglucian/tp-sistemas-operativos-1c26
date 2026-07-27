@@ -73,11 +73,26 @@ typedef struct {
     uint32_t tamanio;
 } t_hueco;
 
+typedef struct {
+    uint32_t opcode;
+    uint32_t payload_size;
+} __attribute__((packed)) t_header_cpu;
+
+typedef struct {
+    char cpu_id[32];
+} __attribute__((packed)) t_identificacion_cpu;
+
+typedef struct {
+    uint32_t pid;
+    uint32_t program_counter;
+} __attribute__((packed)) t_fetch_cpu;
+
 typedef enum {
     MEMORIA_LEIDA,
     MEMORIA_ESCRITA,
     ERROR_MEMORIA
 } t_resultado_memoria;
+
 // Bitmap para saber los bloques que estan ocupados en SWAP
 t_bitarray* bitmap_swap;
 void* bitmap_buffer;
@@ -131,11 +146,8 @@ void atender_lectura_datos(int socket);
 void atender_escritura_datos(int socket);
 
 t_list* obtener_lista_instrucciones(char* path_relativo);
-int mock_obtener_espacio_libre(void);
-int mock_operacion_memoria(int pid, char* tipo_operacion, int direccion_fisica, int tamano);
-void mock_obtener_contexto(int32_t pid, int32_t registros_salida[4]);
-int32_t mock_guardar_contexto(int32_t pid, int32_t registros[4]);
-int32_t mock_escribir_memoria(int32_t pid, int32_t direccion_logica, int32_t tamanio);
-int32_t mock_leer_memoria(int32_t pid, int32_t direccion_logica, int32_t tamanio, char** datos_salida);
+bool atender_fetch_instruccion(int socket_cpu,const void* payload,uint32_t payload_size);
+bool atender_solicitud_contexto(int socket_cpu,const void* payload,uint32_t payload_size);
+bool atender_guardado_contexto(int socket_cpu,const void* payload,uint32_t payload_size);
 
 #endif

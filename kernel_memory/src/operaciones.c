@@ -5,6 +5,44 @@
 // OPERACIONES DE INSTRUCCIONES
 // ==========================================
 
+t_list* obtener_lista_instrucciones(char* path_relativo) {
+    char* path_absoluto = string_from_format(
+        "%s/%s",
+        config_kernel_memory.scripts_basepath,
+        path_relativo
+    );
+
+    FILE* archivo = fopen(path_absoluto, "r");
+
+    if (archivo == NULL) {
+        log_error(logger, "No se pudo abrir el archivo de pseudocódigo en: %s", path_absoluto);
+        free(path_absoluto);
+        return NULL;
+    }
+
+    t_list* instrucciones = list_create();
+    char* linea = NULL;
+    size_t capacidad = 0;
+    ssize_t longitud;
+
+    while ((longitud = getline(&linea, &capacidad, archivo)) != -1) {
+        while (longitud > 0 &&
+               (linea[longitud - 1] == '\n' || linea[longitud - 1] == '\r')) {
+            linea[--longitud] = '\0';
+        }
+
+        if (longitud > 0) {
+            list_add(instrucciones, string_duplicate(linea));
+        }
+    }
+
+    free(linea);
+    fclose(archivo);
+    free(path_absoluto);
+
+    return instrucciones;
+}
+
 // CREAR PROCESO
 
 //creamos la estructura
@@ -25,6 +63,8 @@ t_proceso_memoria* crear_proceso_memoria(int pid, const char* path_relativo) {
     proceso->pid = pid;
 
     proceso->path_instrucciones = string_from_format("%s/%s", config_kernel_memory.scripts_basepath,path_relativo);
+    proceso->instrucciones = obtener_lista_instrucciones((char*) path_relativo);
+    proceso->suspendido = false;
 
     proceso->contexto->pid = pid;
     proceso->contexto->tabla_segmentos = list_create();
@@ -940,71 +980,6 @@ void atender_escritura_datos(int socket) {
     }
 }
 
-//////////////////////////////////////////////////////////////////////////////////////
-char* obtener_instruccion_por_pc(int32_t pid, int32_t pc) {
-    log_info(logger, "## PID: %d - Obtener instrucción - PC: %d", pid, pc);
-
-    // MOCK: En el TP real vas a tener que buscar el Path del archivo asociado a este PID.
-    // Por ahora, vamos a simular que lo abrimos. 
-    // Acá iría: FILE* archivo = fopen(path_del_pid, "r");
-    
-    char instruccion_leida[64] = "EXIT"; // Valor por defecto si el PC se pasa de largo
-    
-    // Simulación de lectura lógica según tu código anterior:
-    if (pc == 0) strcpy(instruccion_leida, "SET AX 10");
-    else if (pc == 1) strcpy(instruccion_leida, "SUM AX BX");
-
-    // Log obligatorio
-    log_info(logger, "## PID: %d - Obtener instrucción: %d - Instrucción: %s", pid, pc, instruccion_leida);
-
-    // Retornamos un duplicado en memoria dinámica para que comunicacion.c pueda enviarlo y luego hacerle free()
-    return string_duplicate(instruccion_leida);
-}
-
-
-// ---- COMPACTACION ----
-
-bool ordenar_segmentos_por_base(void* a, void* b) {
-    t_segmento* seg_a = (t_segmento*) a;
-    t_segmento* seg_b = (t_segmento*) b;
-    return seg_a->base < seg_b->base;
-}
-
-void compactar_memoria(t_list* todos_los_procesos) {
-    
-    t_list* todos_los_segmentos = list_create();
-    
-    for(int i = 0; i < list_size(todos_los_procesos); i++) {
-        t_proceso_memoria* proc = list_get(todos_los_procesos, i);
-        list_add_all(todos_los_segmentos, proc->contexto->tabla_segmentos);
-    }
-    
-    list_sort(todos_los_segmentos, ordenar_segmentos_por_base);
-    
-    // Reasigno base y muevo memoria
-    uint32_t nueva_base_disponible = 0;
-    
-    for(int i = 0; i < list_size(todos_los_segmentos); i++) {
-        t_segmento* seg = list_get(todos_los_segmentos, i);
-        
-        if (seg->base != nueva_base_disponible) {
-            mover_memoria_fisica(seg->base, nueva_base_disponible, seg->tamanio);
-            
-            seg->base = nueva_base_disponible;
-        }
-        
-        nueva_base_disponible += seg->tamanio;
-    }
-    
-    actualizar_huecos_post_compactacion(nueva_base_disponible);
-    
-    int delay = (*config_get_string_value(aConfig, "PUERTO_KERNEL_SCHEDULER"));
-    usleep(delay * 1000);
-    list_destroy(todos_los_segmentos);
-}
-
-// ---- FIN COMPACTACION ----
-
 // ---- SUSPENCION DE PROCESO ----
 
 t_resultado_proceso suspender_proceso(int pid) {
@@ -1389,44 +1364,104 @@ void actualizar_espacio_hueco(t_hueco* hueco, uint32_t tamanio_ocupado) {
 }
 
 // ==========================================
-// OPERACIONES DE MEMORIA (MOCK)
+// OPERACIONES CPU
 // ==========================================
-int32_t mock_leer_memoria(int32_t pid, int32_t direccion_logica, int32_t tamanio, char** datos_salida) {
-    // Por ahora direccion fisica es un mock (podría ser igual a la lógica para probar)
-    int32_t dir_fisica_mock = direccion_logica; 
 
-    // Log obligatorio
-    log_info(logger, "## PID: %d - LEER - Dir. Física: %d - Tamaño: %d", pid, dir_fisica_mock, tamanio);
-    
-    // Generamos los datos mockeados ('A') y se los pasamos al puntero doble
-    *datos_salida = malloc(tamanio);
-    memset(*datos_salida, 'A', tamanio);
-    
-    return 0; // Código OK
+bool atender_fetch_instruccion(int socket_cpu,const void* payload,uint32_t payload_size) {
+
+    t_fetch_cpu solicitud;
+    memcpy(&solicitud, payload, sizeof(solicitud));
+
+    char* instruccion = NULL;
+
+    pthread_mutex_lock(&mutex_procesos);
+
+    t_proceso_memoria* proceso = buscar_proceso_por_pid((int) solicitud.pid);
+
+    if (proceso != NULL &&
+        proceso->instrucciones != NULL &&
+        solicitud.program_counter < (uint32_t) list_size(proceso->instrucciones)) {
+        instruccion = string_duplicate(
+            list_get(proceso->instrucciones, (int) solicitud.program_counter)
+        );
+    }
+
+    pthread_mutex_unlock(&mutex_procesos);
+
+    if (instruccion == NULL) {
+        log_error(logger,
+            "No se encontró la instrucción del PID %u para PC %u",
+            solicitud.pid,
+            solicitud.program_counter);
+        return false;
+    }
+
+    usleep(config_kernel_memory.instruction_delay * 1000);
+
+    bool respuesta_enviada = enviar_mensaje_cpu(socket_cpu,OPCODE_INSTRUCTION_RSP,instruccion,(uint32_t) strlen(instruccion) + 1);
+
+    log_info(logger,"## PID: %u - Obtener instrucción: %u - Instrucción: %s",
+        solicitud.pid,
+        solicitud.program_counter,
+        instruccion
+    );
+
+    free(instruccion);
+    return respuesta_enviada;
 }
 
-int32_t mock_escribir_memoria(int32_t pid, int32_t direccion_logica, int32_t tamanio) {
-    int32_t dir_fisica_mock = direccion_logica; 
+bool atender_solicitud_contexto(int socket_cpu,const void* payload,uint32_t payload_size) {
 
-    // Log obligatorio
-    log_info(logger, "## PID: %d - ESCRIBIR - Dir. Física: %d - Tamaño: %d", pid, dir_fisica_mock, tamanio);
+    uint32_t pid;
+    t_registros registros;
+    bool proceso_encontrado = false;
 
-    return 0;
+    memcpy(&pid, payload, sizeof(pid));
+
+    pthread_mutex_lock(&mutex_procesos);
+
+    t_proceso_memoria* proceso = buscar_proceso_por_pid((int) pid);
+
+    if (proceso != NULL && proceso->contexto != NULL) {
+        registros = proceso->contexto->registros;
+        proceso_encontrado = true;
+    }
+
+    pthread_mutex_unlock(&mutex_procesos);
+
+    if (!proceso_encontrado) {
+        log_error(logger, "No se encontró el contexto del PID %u", pid);
+        return false;
+    }
+
+    return enviar_mensaje_cpu(socket_cpu,OPCODE_CONTEXT_RSP,&registros,sizeof(registros));
 }
 
-int32_t mock_guardar_contexto(int32_t pid, int32_t registros[4]) {
-    // Acá en el futuro actualizarías la estructura administrativa del PID
-    log_info(logger, "## Contexto Guardado para PID: %d (Mock)", pid);
-    return 0; 
-}
+bool atender_guardado_contexto(int socket_cpu,const void* payload,uint32_t payload_size) {
 
-void mock_obtener_contexto(int32_t pid, int32_t registros_salida[4]) {
-    log_info(logger, "## Contexto Solicitado para PID: %d (Mock)", pid);
-    
-    // Cargamos los registros con valores dummy
-    registros_salida[0] = 1;
-    registros_salida[1] = 2;
-    registros_salida[2] = 3;
-    registros_salida[3] = 4;
-}
+    uint32_t pid;
+    t_registros registros;
+    bool contexto_guardado = false;
 
+    memcpy(&pid, payload, sizeof(pid));
+    memcpy(&registros,(const char*) payload + sizeof(pid),sizeof(registros));
+
+    pthread_mutex_lock(&mutex_procesos);
+
+    t_proceso_memoria* proceso = buscar_proceso_por_pid((int) pid);
+
+    if (proceso != NULL && proceso->contexto != NULL) {
+        proceso->contexto->registros = registros;
+        contexto_guardado = true;
+    }
+
+    pthread_mutex_unlock(&mutex_procesos);
+
+    if (!contexto_guardado) {
+        log_error(logger, "No se pudo guardar el contexto del PID %u", pid);
+        return false;
+    }
+
+    log_info(logger, "## Contexto guardado para PID: %u", pid);
+    return enviar_mensaje_cpu(socket_cpu, OPCODE_ACK, NULL, 0);
+}

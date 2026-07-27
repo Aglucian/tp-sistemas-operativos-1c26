@@ -35,28 +35,23 @@ void* atender_hilo_kernel_scheduler(void* arg){
 
 void atender_peticion_kernel_scheduler(int cod_op, int socket, t_log* logger) {
      switch (cod_op) {
-        case OBTENER_ESPACIO_LIBRE: {
-            int32_t espacio = 4096;
-            send(socket, &espacio, sizeof(int32_t), 0);
-            break;
-        }
 
-        case CREAR_PROCESO: { //necesitamos: PID + path del archivo de instrucciones
+        case OPCODE_CREATE_PROCESS: { //necesitamos: PID + path del archivo de instrucciones
             atender_creacion_proceso(socket);
             break;
         }
 
-        case CREAR_SEGMENTO: { //necesitamos: PID + ID del segmento + tamaño
+        case OPCODE_CREATE_SEGMENT: { //necesitamos: PID + ID del segmento + tamaño
             atender_creacion_segmento(socket);
             break;
         }
 
-        case ELIMINAR_SEGMENTO: { //necesitamos: PID + ID del segmento a eliminar
+        case OPCODE_DELETE_SEGMENT: { //necesitamos: PID + ID del segmento a eliminar
             atender_eliminacion_segmento(socket);
             break;
         }
 
-        case CPU_DESALOJADAS: {
+        case OPCODE_COMPACT_ACK: {
             op_code respuesta;
 
             if (compactar_memoria()) {
@@ -69,11 +64,11 @@ void atender_peticion_kernel_scheduler(int cod_op, int socket, t_log* logger) {
             break;
         }
 
-        case LEER_DATOS:{ //necesitamos: PID + dirección lógica + tamaño
+        case OPCODE_READ_MEMORY:{ //necesitamos: PID + dirección lógica + tamaño
             atender_lectura_datos(socket);
         }
 
-        case ESCRIBIR_DATOS: { //necesitamos: PID + dirección lógica + tamaño + bytes
+        case OPCODE_WRITE_MEMORY: { //necesitamos: PID + dirección lógica + tamaño + bytes
             atender_escrituta_datos(socket);
         }
 
@@ -103,99 +98,64 @@ void* atender_hilo_swap(void* arg){
 }
 void* atender_cliente_cpu(void* arg) {
     int socket_cpu = *(int*)arg;
-    
-    free(arg); 
+    free(arg);
+
+    bool handshake_completo = false;
 
     while (1) {
-       
-        int cod_op = recibir_operacion(socket_cpu);
+        uint32_t cod_op;
+        uint32_t payload_size;
+        void* payload;
 
-        if (cod_op == -1) {
+        if (!recibir_mensaje_cpu(socket_cpu, &cod_op, &payload, &payload_size)) {
             log_error(logger, "La CPU conectada al socket %d se ha desconectado", socket_cpu);
             break;
         }
-        atender_peticion_cpu(cod_op, socket_cpu, logger);
+
+        if (!handshake_completo) {
+            handshake_completo =
+                cod_op == OPCODE_HANDSHAKE_CPU_KM &&
+                atender_handshake_cpu(socket_cpu, payload, payload_size);
+
+            free(payload);
+
+            if (!handshake_completo) {
+                log_error(logger, "La CPU no completó correctamente el handshake");
+                break;
+            }
+
+            continue;
+        }
+
+        bool peticion_atendida = atender_peticion_cpu(cod_op, payload, payload_size, socket_cpu, logger);
+
+        free(payload);
+
+        if (!peticion_atendida) {
+            log_error(logger, "No se pudo atender la petición de CPU. Opcode: %d", cod_op);
+            break;
+        }
     }
 
+    close(socket_cpu);
     return NULL;
 }
 
-void atender_peticion_cpu(int cod_op, int socket_actual, t_log* logger) {
+bool atender_peticion_cpu(uint32_t cod_op,const void* payload,uint32_t payload_size,int socket_actual,t_log* logger) {
     switch (cod_op) {
-        case OBTENER_INSTRUCCIONES: {
-            int32_t pid, pc;
-            recv(socket_actual, &pid, sizeof(int32_t), MSG_WAITALL);
-            recv(socket_actual, &pc, sizeof(int32_t), MSG_WAITALL);
-            
-            // Llamamos a la lógica para que resuelva qué instrucción es
-            char* instruccion = obtener_instruccion_por_pc(pid, pc);
-                        
-            // Enviamos la respuesta (sumamos 1 para el '\0')
-            send(socket_actual, instruccion, strlen(instruccion) + 1, 0);
-            
-            free(instruccion); // Limpiamos la memoria
-            break;
-        }
 
-        case LEER_MEMORIA: {
-            int32_t pid, direccion_logica, tamanio;
-            recv(socket_actual, &pid, sizeof(int32_t), MSG_WAITALL);
-            recv(socket_actual, &direccion_logica, sizeof(int32_t), MSG_WAITALL);
-            recv(socket_actual, &tamanio, sizeof(int32_t), MSG_WAITALL);
-            
-            char* datos_leidos = NULL;
-            
-            // La capa de lógica hace el log y nos devuelve los datos (Mock)
-            int32_t r_ok = mock_leer_memoria(pid, direccion_logica, tamanio, &datos_leidos);
-            
-            send(socket_actual, &r_ok, sizeof(int32_t), 0);
-            if (r_ok == 0 && datos_leidos != NULL) { // Asumimos 0 como OK en tu código
-                send(socket_actual, datos_leidos, tamanio, 0);
-                free(datos_leidos);
-            }
-            break;
-        }
+        case OPCODE_FETCH_INSTRUCTION:
+            return atender_fetch_instruccion(socket_actual, payload, payload_size);
 
-        case ESCRIBIR_MEMORIA: {
-            int32_t pid, direccion_logica, tamanio;
-            recv(socket_actual, &pid, sizeof(int32_t), MSG_WAITALL);
-            recv(socket_actual, &direccion_logica, sizeof(int32_t), MSG_WAITALL);
-            recv(socket_actual, &tamanio, sizeof(int32_t), MSG_WAITALL);
-            
-            // Limpiamos el socket recibiendo los datos que no vamos a usar por ahora
-            char* buffer_descarte = malloc(tamanio);
-            recv(socket_actual, buffer_descarte, tamanio, MSG_WAITALL);
-            free(buffer_descarte);
-            
-            // La lógica registra el log y devuelve OK
-            int32_t w_ok = mock_escribir_memoria(pid, direccion_logica, tamanio); 
-            
-            send(socket_actual, &w_ok, sizeof(int32_t), 0);
-            break;
-        }
+        case OPCODE_GET_CONTEXT:
+            return atender_solicitud_contexto(socket_actual, payload, payload_size);
 
-        case GUARDAR_CONTEXTO: {
-            int32_t pid;
-            recv(socket_actual, &pid, sizeof(int32_t), MSG_WAITALL);
-            
-            int32_t registros[4];
-            recv(socket_actual, registros, sizeof(registros), MSG_WAITALL);
-            
-            int32_t respuesta_ok = mock_guardar_contexto(pid, registros);
-            send(socket_actual, &respuesta_ok, sizeof(int32_t), 0);
-            break;
-        }
+        case OPCODE_SAVE_CONTEXT:
+            return atender_guardado_contexto(socket_actual, payload, payload_size);
 
-        case OBTENER_CONTEXTO: {
-            int32_t pid;
-            recv(socket_actual, &pid, sizeof(int32_t), MSG_WAITALL);
-            
-            int32_t registros_mock[4];
-            mock_obtener_contexto(pid, registros_mock);
-            
-            send(socket_actual, registros_mock, sizeof(registros_mock), 0);
-            break;
-        }
+        default:
+            log_warning(logger, "CPU envió un opcode desconocido: %d", cod_op);
+            return false;
     }
 }
 
@@ -364,3 +324,68 @@ void notificar_memoria_corrupta_al_scheduler() {
         log_info(logger, "Se notificó corrupción de memoria al Kernel Scheduler");
     }
 }
+
+// CPU
+bool atender_handshake_cpu(int socket_cpu,const void* payload,uint32_t payload_size) {
+
+    t_identificacion_cpu identificacion;
+    memcpy(&identificacion, payload, sizeof(identificacion));
+    identificacion.cpu_id[sizeof(identificacion.cpu_id) - 1] = '\0';
+
+    log_info(logger, "Handshake recibido de CPU %s", identificacion.cpu_id);
+
+    return enviar_mensaje_cpu(socket_cpu, OPCODE_ACK, NULL, 0);
+}
+
+bool recibir_mensaje_cpu(int socket_cpu,uint32_t* opcode,void** payload,uint32_t* payload_size) {
+    t_header_cpu header;
+
+    if (!recibir_todo(socket_cpu, &header, sizeof(header))) {
+        return false;
+    }
+
+    *opcode = header.opcode;
+    *payload_size = header.payload_size;
+    *payload = NULL;
+
+    if (header.payload_size == 0) {
+        return true;
+    }
+
+    *payload = malloc(header.payload_size);
+
+    if (*payload == NULL || !recibir_todo(socket_cpu, *payload, header.payload_size)) {
+        free(*payload);
+        *payload = NULL;
+        return false;
+    }
+
+    return true;
+}
+
+bool enviar_mensaje_cpu(int socket_cpu,uint32_t opcode,const void* payload,uint32_t payload_size) {
+    
+    t_header_cpu header = {
+        .opcode = opcode,
+        .payload_size = payload_size
+    };
+
+    size_t tamanio_total = sizeof(header) + payload_size;
+    void* mensaje = malloc(tamanio_total);
+
+    if (mensaje == NULL) {
+        return false;
+    }
+
+    memcpy(mensaje, &header, sizeof(header));
+
+    if (payload_size > 0) {
+        memcpy((char*) mensaje + sizeof(header), payload, payload_size);
+    }
+
+    bool enviado = enviar_todo(socket_cpu, mensaje, tamanio_total);
+    free(mensaje);
+
+    return enviado;
+}
+

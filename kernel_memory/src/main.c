@@ -74,12 +74,12 @@ void* servidor_cpu(void* arg){
         
         if(*socket_cliente == -1){
             log_error(logger, "ERROR, fallo al conectar una CPU");
+            free(socket_cliente);
         }else{
             log_info(logger, "Nueva CPU conectada");
             pthread_t hilo_cliente;
             pthread_create(&hilo_cliente, NULL, atender_cliente_cpu, (void*) socket_cliente);
             pthread_detach(hilo_cliente);
-            free(socket_cliente); //creo que hay que liberarlo en atender_cliente_cpu
         }
         
     }
