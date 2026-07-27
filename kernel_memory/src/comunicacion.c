@@ -2,7 +2,6 @@
 #include "operaciones.h"
 
 int kernel_scheduler_conexion_fd;
-int swap_conexion_fd;
 
 void* atender_hilo_kernel_scheduler(void* arg){
     int kernel_scheduler_fd = inicializarPuerto(config_kernel_memory.puerto_kernel_scheduler);
@@ -91,19 +90,12 @@ void* atender_hilo_swap(void* arg){
     swap_conexion_fd = escucharPuerto(swap_fd);
     if (swap_conexion_fd){
         log_info(logger, "Conectado con Swap");
-        while(1) {
-            // Esperamos operacion de Swap
-            int cod_op = recibir_operacion(swap_conexion_fd);
-            
-            // Verifico que sea válido el cod_op
-            if (cod_op == -1) {
-                log_error(logger, "El modulo SWAP se ha desconectado");
-                break;
-            }
-            
-            // Proceso cod_op
-            atender_peticion_kernel_scheduler(cod_op, kernel_scheduler_conexion_fd, logger);
-        }
+
+        recv(swap_conexion_fd, &tamanio_swap_total, sizeof(uint32_t), MSG_WAITALL);
+        recv(swap_conexion_fd, &tamaño_bloque_swap, sizeof(uint32_t), MSG_WAITALL);
+
+        inicializar_bitmap_swap(tamanio_swap_total, tamaño_bloque_swap);
+        // TODO : FALTARIA AGREGAR QUE PASA CON SWAP - AUNQUE SOLO SE USA PARA SUSPENDER O DES-SUSPENDER PROCESOS
     }else{
         log_error(logger, "ERROR no se pudo conectar con swap");
     }

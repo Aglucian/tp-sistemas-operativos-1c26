@@ -21,6 +21,7 @@ t_config_kernel_memory cargar_configuracion_memory(t_config* config) {
 }
 
 void inicializar_estructuras_kernel_memory() {
+    
     memory_sticks = list_create();
     huecos_libres = list_create();
     procesos = list_create();
@@ -30,4 +31,6 @@ void inicializar_estructuras_kernel_memory() {
     pthread_mutex_init(&mutex_memory_sticks, NULL);
     pthread_mutex_init(&mutex_huecos, NULL);
     pthread_mutex_init(&mutex_procesos, NULL);
+    pthread_mutex_init(&mutex_comunicacion_swap, NULL);
+    pthread_mutex_init(&mutex_bitmap_swap, NULL);
 }

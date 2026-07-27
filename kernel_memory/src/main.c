@@ -1,20 +1,6 @@
 #include <utils/socket.h>
 #include "main.h"
 
-
-int cpu_fd;
-
-t_list* memory_sticks;
-t_list* huecos_libres;
-t_list* procesos;
-
-uint32_t tamanio_memoria_total;
-
-pthread_mutex_t mutex_memory_sticks;
-pthread_mutex_t mutex_huecos;
-pthread_mutex_t mutex_procesos;
-
-
 int main(int argc, char* argv[]) {
         logger = iniciar_logger("tp_requiemSO.log", "log_kernel_memory");
         if (logger == NULL) return EXIT_FAILURE;
