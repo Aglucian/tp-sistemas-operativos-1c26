@@ -19,7 +19,7 @@ void* atender_cliente_cpu(void* arg);
 bool atender_peticion_cpu(uint32_t cod_op,const void* payload,uint32_t payload_size,int socket_actual,t_log* logger);
 bool atender_handshake_cpu(int socket_cpu,const void* payload,uint32_t payload_size);
 bool recibir_mensaje_cpu(int socket_cpu,uint32_t* opcode,void** payload,uint32_t* payload_size);
-bool enviar_mensaje_cpu(int socket_cpu,uint32_t opcode,const void* payload,uint32_t payload_size);
+bool enviar_mensaje(int socket_cpu,uint32_t opcode,const void* payload,uint32_t payload_size);
 
 void* atender_hilo_swap(void* arg);
 

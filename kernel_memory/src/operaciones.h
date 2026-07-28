@@ -110,6 +110,7 @@ bool registrar_proceso(int pid, const char* path_relativo);
 bool existe_proceso(int pid);
 void atender_creacion_proceso(int socket);
 t_resultado_proceso suspender_proceso(int pid);
+t_resultado_proceso des_suspender_proceso(int pid);
 
 void finalizar_proceso_memoria(int pid);
 bool _ordenar_huecos_por_base(void* a, void* b);
@@ -119,6 +120,8 @@ void liberar_segmento_fisico(t_segmento* seg);
 t_proceso_memoria* buscar_proceso_por_pid(int pid);
 void atender_creacion_segmento(int socket);
 t_resultado_segmento crear_segmento(int pid, int id_segmento, uint32_t tamanio);
+bool asignar_segmento(t_proceso_memoria* proceso, int id_segmento, uint32_t tamanio, t_hueco* hueco);
+uint32_t obtener_espacio_libre_total(void);
 bool existe_segmento(t_proceso_memoria* proceso, int id_segmento);
 t_hueco* seleccionar_hueco(uint32_t tamanio);
 t_hueco* seleccionar_hueco_best_fit(uint32_t tamanio);
@@ -144,6 +147,10 @@ bool compactar_memoria(void);
 bool traducir_direccion_logica(int pid,uint32_t direccion_logica,uint32_t tamanio,uint32_t* direccion_fisica);
 void atender_lectura_datos(int socket);
 void atender_escritura_datos(int socket);
+
+void atender_suspension_proceso(int socket);
+void atender_desuspension_proceso(int socket);
+void atender_finalizacion_proceso(int socket);
 
 t_list* obtener_lista_instrucciones(char* path_relativo);
 bool atender_fetch_instruccion(int socket_cpu,const void* payload,uint32_t payload_size);

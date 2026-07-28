@@ -179,12 +179,14 @@ t_resultado_segmento crear_segmento(int pid, int id_segmento, uint32_t tamanio) 
     t_hueco* hueco = seleccionar_hueco(tamanio);
 
     if (hueco != NULL) {
-        asignar_segmento(proceso, id_segmento, tamanio, hueco);
+        bool segmento_asignado = asignar_segmento(proceso, id_segmento, tamanio, hueco);
 
         pthread_mutex_unlock(&mutex_huecos);
         pthread_mutex_unlock(&mutex_procesos);
 
-        return SEGMENTO_CREADO;
+        return segmento_asignado
+            ? SEGMENTO_CREADO
+            : ERROR_SEGMENTO;
     }
 
     uint32_t espacio_total = obtener_espacio_libre_total();
@@ -197,6 +199,70 @@ t_resultado_segmento crear_segmento(int pid, int id_segmento, uint32_t tamanio) 
     }
 
     return SIN_MEMORIA;
+}
+
+bool asignar_segmento(t_proceso_memoria* proceso, int id_segmento, uint32_t tamanio, t_hueco* hueco) {
+    if (proceso == NULL ||
+        proceso->contexto == NULL ||
+        proceso->contexto->tabla_segmentos == NULL ||
+        hueco == NULL ||
+        tamanio == 0 ||
+        hueco->tamanio < tamanio) {
+
+        return false;
+    }
+
+    t_segmento* segmento = malloc(sizeof(t_segmento));
+
+    if (segmento == NULL) {
+        log_error(
+            logger,
+            "No se pudo reservar memoria para el segmento %d del PID %d",
+            id_segmento,
+            proceso->pid
+        );
+
+        return false;
+    }
+
+    segmento->id_segmento = id_segmento;
+    segmento->base = hueco->base;
+    segmento->tamanio = tamanio;
+
+    list_add(proceso->contexto->tabla_segmentos, segmento);
+
+    if (hueco->tamanio == tamanio) {
+        list_remove_element(huecos_libres, hueco);
+        free(hueco);
+    } else {
+        hueco->base += tamanio;
+        hueco->tamanio -= tamanio;
+    }
+
+    log_info(
+        logger,
+        "## PID: %d - Segmento Creado: %d - Base: %u - Tamaño: %u",
+        proceso->pid,
+        id_segmento,
+        segmento->base,
+        segmento->tamanio
+    );
+
+    return true;
+}
+
+uint32_t obtener_espacio_libre_total(void) {
+    uint32_t espacio_total = 0;
+
+    for (int i = 0; i < list_size(huecos_libres); i++) {
+        t_hueco* hueco = list_get(huecos_libres, i);
+
+        if (hueco != NULL) {
+            espacio_total += hueco->tamanio;
+        }
+    }
+
+    return espacio_total;
 }
 
 void atender_creacion_segmento(int socket) {
@@ -982,6 +1048,37 @@ void atender_escritura_datos(int socket) {
 
 // ---- SUSPENCION DE PROCESO ----
 
+void atender_suspension_proceso(int socket) {
+    uint32_t payload_size;
+    uint32_t pid;
+
+    if (!recibir_todo(socket,&payload_size,sizeof(payload_size))) {
+        log_error(logger,"No se pudo recibir el tamaño del pedido de suspensión");
+        return;
+    }
+
+    if (payload_size != sizeof(pid)) {
+        log_error(logger,"Tamaño inválido para suspender proceso: %u",payload_size);
+        return;
+    }
+
+    if (!recibir_todo(socket,&pid,sizeof(pid))) {
+        log_error(logger,"No se pudo recibir el PID del proceso a suspender");
+        return;
+    }
+
+    t_resultado_proceso resultado = suspender_proceso((int) pid);
+
+    if (resultado != PROCESO_SUSPENDIDO) {
+        log_error(logger,"No se pudo suspender el proceso %u",pid);
+        return;
+    }
+
+    if (!enviar_mensaje(socket,OPCODE_ACK,NULL,0)) {
+        log_error(logger,"No se pudo confirmar la suspensión del proceso %u",pid);
+    }
+}
+
 t_resultado_proceso suspender_proceso(int pid) {
     t_proceso_memoria* proceso = buscar_proceso_por_pid(pid);
     
@@ -1071,6 +1168,42 @@ void destruir_bitmap_swap() {
 // ---- FIN SUSPENCION PROCESO ----
 
 // ---- DES-SUSPENSION DE PROCESOS ----
+
+void atender_desuspension_proceso(int socket) {
+    uint32_t payload_size;
+    uint32_t pid;
+
+    if (!recibir_todo(socket,&payload_size,sizeof(payload_size))) {
+        log_error(logger,"No se pudo recibir el tamaño del pedido de desuspensión");
+        return;
+    }
+
+    if (payload_size != sizeof(pid)) {
+        log_error(logger,"Tamaño inválido para desuspender proceso: %u",payload_size);
+        return;
+    }
+
+    if (!recibir_todo(socket,&pid,sizeof(pid))) {
+        log_error(logger,"No se pudo recibir el PID del proceso a desuspender");
+        return;
+    }
+
+    t_resultado_proceso resultado = des_suspender_proceso((int) pid);
+
+    struct {
+        uint32_t pid;
+        uint8_t exito;
+    } __attribute__((packed)) respuesta = {
+        .pid = pid,
+        .exito =
+            resultado == PROCESO_DES_SUSPENDIDO
+    };
+
+    if (!enviar_mensaje(socket,OPCODE_UNSUSPEND_RESULT,&respuesta,sizeof(respuesta))) {
+        log_error(logger,"No se pudo enviar el resultado de desuspensión del proceso %u",pid);
+    }
+}
+
 t_resultado_proceso des_suspender_proceso(int pid) {
     t_proceso_memoria* proceso = buscar_proceso_por_pid(pid);
     
@@ -1219,6 +1352,28 @@ void liberar_bloque_en_bitmap(int nro_bloque) {
 
 
 // ---- FINALIZACION DE PROCESOS ----
+
+void atender_finalizacion_proceso(int socket) {
+    uint32_t payload_size;
+    uint32_t pid;
+
+    if (!recibir_todo(socket,&payload_size,sizeof(payload_size))) {
+        log_error(logger,"No se pudo recibir el tamaño del pedido de finalización");
+        return;
+    }
+
+    if (payload_size != sizeof(pid)) {
+        log_error(logger,"Tamaño inválido para finalizar proceso: %u",payload_size);
+        return;
+    }
+
+    if (!recibir_todo(socket,&pid,sizeof(pid))) {
+        log_error(logger,"No se pudo recibir el PID del proceso a finalizar");
+        return;
+    }
+
+    finalizar_proceso_memoria((int) pid);
+}
 
 void finalizar_proceso_memoria(int pid) {
     // 1. Buscamos la súper-estructura del proceso
@@ -1398,7 +1553,7 @@ bool atender_fetch_instruccion(int socket_cpu,const void* payload,uint32_t paylo
 
     usleep(config_kernel_memory.instruction_delay * 1000);
 
-    bool respuesta_enviada = enviar_mensaje_cpu(socket_cpu,OPCODE_INSTRUCTION_RSP,instruccion,(uint32_t) strlen(instruccion) + 1);
+    bool respuesta_enviada = enviar_mensaje(socket_cpu,OPCODE_INSTRUCTION_RSP,instruccion,(uint32_t) strlen(instruccion) + 1);
 
     log_info(logger,"## PID: %u - Obtener instrucción: %u - Instrucción: %s",
         solicitud.pid,
@@ -1434,7 +1589,7 @@ bool atender_solicitud_contexto(int socket_cpu,const void* payload,uint32_t payl
         return false;
     }
 
-    return enviar_mensaje_cpu(socket_cpu,OPCODE_CONTEXT_RSP,&registros,sizeof(registros));
+    return enviar_mensaje(socket_cpu,OPCODE_CONTEXT_RSP,&registros,sizeof(registros));
 }
 
 bool atender_guardado_contexto(int socket_cpu,const void* payload,uint32_t payload_size) {
@@ -1463,5 +1618,5 @@ bool atender_guardado_contexto(int socket_cpu,const void* payload,uint32_t paylo
     }
 
     log_info(logger, "## Contexto guardado para PID: %u", pid);
-    return enviar_mensaje_cpu(socket_cpu, OPCODE_ACK, NULL, 0);
+    return enviar_mensaje(socket_cpu, OPCODE_ACK, NULL, 0);
 }

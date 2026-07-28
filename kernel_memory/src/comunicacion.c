@@ -34,7 +34,8 @@ void* atender_hilo_kernel_scheduler(void* arg){
 }
 
 void atender_peticion_kernel_scheduler(int cod_op, int socket, t_log* logger) {
-     switch (cod_op) {
+     
+    switch (cod_op) {
 
         case OPCODE_CREATE_PROCESS: { //necesitamos: PID + path del archivo de instrucciones
             atender_creacion_proceso(socket);
@@ -51,12 +52,26 @@ void atender_peticion_kernel_scheduler(int cod_op, int socket, t_log* logger) {
             break;
         }
 
-        case OPCODE_COMPACT_ACK: {
-            op_code respuesta;
+        case OPCODE_SUSPEND_PROCESS: {
+            atender_suspension_proceso(socket);
+            break;
+        }
 
+        case OPCODE_UNSUSPEND_PROCESS: {
+            atender_desuspension_proceso(socket);
+            break;
+        }
+
+        case OPCODE_FINISH_PROCESS: {
+            atender_finalizacion_proceso(socket);
+            break;
+        }
+
+        case OPCODE_COMPACT_ACK: {
+ 
             if (compactar_memoria()) {
-                respuesta = COMPACTACION_FINALIZADA;
-                send(socket,&respuesta,sizeof(op_code),0);
+                int32_t respuesta = OPCODE_ACK;
+                send(socket, &respuesta, sizeof(respuesta), 0);
             } else {
                 log_error(logger,"No se pudo completar la compactación");
             }
@@ -66,14 +81,16 @@ void atender_peticion_kernel_scheduler(int cod_op, int socket, t_log* logger) {
 
         case OPCODE_READ_MEMORY:{ //necesitamos: PID + dirección lógica + tamaño
             atender_lectura_datos(socket);
+            break;
         }
 
         case OPCODE_WRITE_MEMORY: { //necesitamos: PID + dirección lógica + tamaño + bytes
-            atender_escrituta_datos(socket);
+            atender_escritura_datos(socket);
+            break;
         }
 
         default:
-            log_warning(logger, "Kernel Scheduler envió una operación desconocida");
+            log_error(logger, "Kernel Scheduler envió una operación desconocida: %d", cod_op);
             break;
     }
 }
@@ -334,7 +351,7 @@ bool atender_handshake_cpu(int socket_cpu,const void* payload,uint32_t payload_s
 
     log_info(logger, "Handshake recibido de CPU %s", identificacion.cpu_id);
 
-    return enviar_mensaje_cpu(socket_cpu, OPCODE_ACK, NULL, 0);
+    return enviar_mensaje(socket_cpu, OPCODE_ACK, NULL, 0);
 }
 
 bool recibir_mensaje_cpu(int socket_cpu,uint32_t* opcode,void** payload,uint32_t* payload_size) {
@@ -363,7 +380,7 @@ bool recibir_mensaje_cpu(int socket_cpu,uint32_t* opcode,void** payload,uint32_t
     return true;
 }
 
-bool enviar_mensaje_cpu(int socket_cpu,uint32_t opcode,const void* payload,uint32_t payload_size) {
+bool enviar_mensaje(int socket_cpu,uint32_t opcode,const void* payload,uint32_t payload_size) {
     
     t_header_cpu header = {
         .opcode = opcode,
