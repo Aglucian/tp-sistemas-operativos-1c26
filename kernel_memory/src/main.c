@@ -42,7 +42,7 @@ int main(int argc, char* argv[]) {
 // =========================================================
 
 void* servidor_memory_stick(void* arg){
-    int kernel_memory_stick_fd = inicializarPuerto(config_get_string_value(aConfig, "PUERTO_KERNEL_MEMORY_STICK"));
+    int kernel_memory_stick_fd = inicializarPuerto(config_get_string_value(aConfig, "PUERTO_MEMORY_STICK"));
     if (kernel_memory_stick_fd) log_info(logger, "Escuchando múltiples Memory Stick's");
     
     while(1) {
@@ -58,7 +58,6 @@ void* servidor_memory_stick(void* arg){
             pthread_t hilo_cliente;
             pthread_create(&hilo_cliente, NULL, atender_cliente_memory_stick, (void*) socket_cliente);
             pthread_detach(hilo_cliente);
-            free(socket_cliente); //creo que hay que liberarlo en atender_cliente_memory_stick
         }
     }
     return NULL;

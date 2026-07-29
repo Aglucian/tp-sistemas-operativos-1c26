@@ -254,36 +254,9 @@ void* atender_cliente_memory_stick(void* arg) {
     log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio_memory_stick);
 
     /*
-     * El hilo queda atento a la desconexion.
-     * Si Kernel Memory tambien intercambia mensajes con Memory Stick, 
-     * este loop debe procesarlos
+     * Desde este punto el socket pertenece a t_memory_stick. Las operaciones
+     * sincrónicas de lectura y escritura son las únicas que reciben respuestas.
      */
-    while (1) {
-        int32_t cod_op;
-
-        if (!recibir_todo(
-                socket_memory_stick,
-                &cod_op,
-                sizeof(cod_op))) {
-            log_error(logger, "Se desconectó un Memory Stick");
-            manejar_desconexion_memory_stick(socket_memory_stick);
-            break;
-        }
-
-        //procesar operaciones
-         switch (cod_op) {
-            
-            case -1:
-                log_error(logger, "La CPU se desconectó inesperadamente.");
-                return NULL;
-
-            default:
-                log_warning(logger, "Operación desconocida: %d", cod_op);
-                break;
-        }
-    }
-
-    close(socket_memory_stick);
     return NULL;
 }
 

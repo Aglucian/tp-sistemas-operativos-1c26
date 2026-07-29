@@ -554,17 +554,17 @@ t_memory_stick* buscar_memory_stick(uint32_t direccion_global) {
 // tamanio
 // bytes
 bool leer_desde_memory_stick(t_memory_stick* stick,uint32_t direccion_local,uint32_t tamanio,void* destino) {
-    uint32_t codigo = OPCODE_KM_MS_READ;
-    uint32_t payload_size = sizeof(uint32_t) * 2;
+    t_header header = {
+        .opcode = OPCODE_KM_MS_READ,
+        .payload_size = sizeof(uint32_t) * 2
+    };
 
-    uint32_t codigo_respuesta;
-    uint32_t payload_respuesta;
+    t_header header_respuesta;
     uint32_t tamanio_respuesta;
 
     pthread_mutex_lock(&stick->mutex_socket);
 
-    bool envio_exitoso = enviar_todo(stick->socket,&codigo,sizeof(uint32_t)) &&
-        enviar_todo(stick->socket,&payload_size,sizeof(uint32_t)) && 
+    bool envio_exitoso = enviar_todo(stick->socket,&header,sizeof(header)) &&
         enviar_todo(stick->socket,&direccion_local,sizeof(uint32_t)) &&
         enviar_todo(stick->socket,&tamanio,sizeof(uint32_t));
 
@@ -576,14 +576,14 @@ bool leer_desde_memory_stick(t_memory_stick* stick,uint32_t direccion_local,uint
         return false;
     }
 
-    bool encabezado_recibido =  recibir_todo(stick->socket,&codigo_respuesta,sizeof(uint32_t)) &&
-        recibir_todo(stick->socket,&payload_respuesta,sizeof(uint32_t)) &&
+    bool encabezado_recibido =
+        recibir_todo(stick->socket,&header_respuesta,sizeof(header_respuesta)) &&
         recibir_todo(stick->socket,&tamanio_respuesta,sizeof(uint32_t));
 
     if (!encabezado_recibido ||
-        codigo_respuesta != OPCODE_KM_MS_READ_RSP ||
+        header_respuesta.opcode != OPCODE_KM_MS_READ_RSP ||
         tamanio_respuesta != tamanio ||
-        payload_respuesta != sizeof(uint32_t) + tamanio) {
+        header_respuesta.payload_size != sizeof(uint32_t) + tamanio) {
 
         pthread_mutex_unlock(&stick->mutex_socket);
 
@@ -618,17 +618,16 @@ bool leer_desde_memory_stick(t_memory_stick* stick,uint32_t direccion_local,uint
 // OPCODE_ACK
 // payload_size = 0
 bool escribir_en_memory_stick(t_memory_stick* stick,uint32_t direccion_local,uint32_t tamanio,const void* datos) {
-    uint32_t codigo = OPCODE_KM_MS_WRITE;
-    uint32_t payload_size =
-        sizeof(uint32_t) * 2 + tamanio;
+    t_header header = {
+        .opcode = OPCODE_KM_MS_WRITE,
+        .payload_size = sizeof(uint32_t) * 2 + tamanio
+    };
 
-    uint32_t codigo_respuesta;
-    uint32_t payload_respuesta;
+    t_header header_respuesta;
 
     pthread_mutex_lock(&stick->mutex_socket);
 
-    bool envio_exitoso = enviar_todo(stick->socket,&codigo,sizeof(uint32_t)) &&
-        enviar_todo(stick->socket,&payload_size,sizeof(uint32_t)) &&
+    bool envio_exitoso = enviar_todo(stick->socket,&header,sizeof(header)) &&
         enviar_todo(stick->socket,&direccion_local,sizeof(uint32_t)) &&
         enviar_todo(stick->socket,&tamanio,sizeof(uint32_t)) &&
         enviar_todo(stick->socket,datos,tamanio);
@@ -641,14 +640,14 @@ bool escribir_en_memory_stick(t_memory_stick* stick,uint32_t direccion_local,uin
         return false;
     }
 
-    bool respuesta_recibida = recibir_todo(stick->socket,&codigo_respuesta,sizeof(uint32_t)) &&
-        recibir_todo(stick->socket,&payload_respuesta,sizeof(uint32_t));
+    bool respuesta_recibida =
+        recibir_todo(stick->socket,&header_respuesta,sizeof(header_respuesta));
 
     pthread_mutex_unlock(&stick->mutex_socket);
 
     if (!respuesta_recibida ||
-        codigo_respuesta != OPCODE_ACK ||
-        payload_respuesta != 0) {
+        header_respuesta.opcode != OPCODE_ACK ||
+        header_respuesta.payload_size != 0) {
 
         log_error(logger,"Respuesta de escritura inválida del Memory Stick");
 
@@ -1252,7 +1251,7 @@ t_resultado_proceso des_suspender_proceso(int pid) {
             void* buffer_bloque = leer_bloque_de_swap(nro_bloque); 
             
             // Escribimos en los Memory Sticks (RAM)
-            escribir_memoria_fisica(nuevo_seg->base + offset, buffer_bloque, bytes_a_leer); 
+            escribir_memoria_global(nuevo_seg->base + offset, buffer_bloque, bytes_a_leer);
             
             // ¡MUY IMPORTANTE! Marcamos el bloque como libre en tu Bitmap
             liberar_bloque_en_bitmap(nro_bloque);
@@ -1317,39 +1316,6 @@ void* leer_bloque_de_swap(int nro_bloque) {
     log_info(logger, "Bloque %d leído correctamente desde SWAP", nro_bloque);
     
     return buffer_bloque;
-}
-
-// Necesitarás otro semáforo distinto al del SWAP para los Memory Sticks
-// pthread_mutex_t mutex_comunicacion_ms;
-
-void escribir_memoria_fisica(int pid, uint32_t dir_fisica, void* buffer, uint32_t tamanio) {
-    log_info(logger, "## PID: %d - Escritura - Dir. Física: %d - Tamaño: %d", pid, dir_fisica, tamanio);
-
-    // Socket del Memory Stick correspondiente
-    int socket_ms = buscar_socket_memory_stick(dir_fisica);  // TODO
-    
-    int cod_op = ESCRIBIR_MEMORIA;
-
-    // Protegemos el envío por red
-    pthread_mutex_lock(&mutex_memory_sticks);
-
-    bool mensaje_enviado =
-        enviar_todo(socket_ms, &cod_op, sizeof(cod_op)) &&
-        enviar_todo(socket_ms, &dir_fisica, sizeof(dir_fisica)) &&
-        enviar_todo(socket_ms, &tamanio, sizeof(tamanio)) &&
-        enviar_todo(socket_ms, buffer, tamanio);
-
-    // Esperamos la confirmación (el módulo Memory Stick debería devolverte un OK)
-    int confirmacion = 0;
-    bool confirmacion_recibida =
-        mensaje_enviado &&
-        recibir_todo(socket_ms, &confirmacion, sizeof(confirmacion));
-
-    pthread_mutex_unlock(&mutex_memory_sticks);
-
-    if (!confirmacion_recibida || confirmacion != 1) {
-        log_error(logger, "Fallo al escribir en la dirección física %d (MS desconectado o error)", dir_fisica);
-    }
 }
 
 void liberar_bloque_en_bitmap(int nro_bloque) {

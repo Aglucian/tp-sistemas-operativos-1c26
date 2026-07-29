@@ -80,7 +80,11 @@ typedef enum {
     OPCODE_COMPACT_ACK = 0x010C,
     OPCODE_COMPACT_FINISHED = 0x010D,
     OPCODE_MEMORY_CORRUPTED = 0x010E,
-    OPCODE_NEW_MS_AVAILABLE = 0x010F
+    OPCODE_NEW_MS_AVAILABLE = 0x010F,
+    // entre kernel memory y memory stick
+    OPCODE_KM_MS_READ = 0x0501,
+    OPCODE_KM_MS_READ_RSP = 0x0502,
+    OPCODE_KM_MS_WRITE = 0x0503
 } op_code;
 
 int crear_servidor(char*, t_log*);
