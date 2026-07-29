@@ -127,33 +127,51 @@ bool existe_proceso(int pid) {
     return existe;
 }
 
-void atender_creacion_proceso(int socket) {
+void atender_creacion_proceso(const void* payload, uint32_t payload_size, int socket) {
     int32_t pid;
     int32_t longitud_path;
 
-    if (recv(socket, &pid, sizeof(int32_t), MSG_WAITALL) <= 0 ||
-        recv(socket, &longitud_path, sizeof(int32_t), MSG_WAITALL) <= 0 ||
-        longitud_path <= 0) {
+    if (payload == NULL ||
+        payload_size < sizeof(pid) + sizeof(longitud_path)) {
 
         log_error(logger, "Error al recibir los datos para crear el proceso");
         return;
     }
 
-    char* path_relativo = malloc(longitud_path);
+    const uint8_t* bytes = payload;
+    memcpy(&pid, bytes, sizeof(pid));
+    memcpy(&longitud_path, bytes + sizeof(pid), sizeof(longitud_path));
 
-    if (path_relativo == NULL ||
-        recv(socket, path_relativo, longitud_path, MSG_WAITALL) <= 0) {
+    uint32_t bytes_restantes =
+        payload_size - sizeof(pid) - sizeof(longitud_path);
 
-        log_error(logger, "Error al recibir el path del proceso PID %d", pid);
-        free(path_relativo);
+    if (longitud_path <= 0 || (uint32_t) longitud_path != bytes_restantes) {
+        log_error(logger, "Longitud de path inválida para crear el proceso");
         return;
     }
 
-    int32_t respuesta = registrar_proceso(pid, path_relativo) ? 0 : -1;
+    char* path_relativo = malloc((size_t) longitud_path + 1);
 
-    send(socket, &respuesta, sizeof(int32_t), 0);
+    if (path_relativo == NULL) {
+
+        log_error(logger, "Error al recibir el path del proceso PID %d", pid);
+        return;
+    }
+
+    memcpy(
+        path_relativo,
+        bytes + sizeof(pid) + sizeof(longitud_path),
+        (size_t) longitud_path);
+    path_relativo[longitud_path] = '\0';
+
+    bool proceso_registrado = registrar_proceso(pid, path_relativo);
 
     free(path_relativo);
+
+    if (proceso_registrado &&
+        !enviar_mensaje(socket, OPCODE_ACK, NULL, 0)) {
+        log_error(logger, "No se pudo confirmar la creación del proceso PID %d", pid);
+    }
 }
 
 //CREAR SEGMENTO
@@ -265,18 +283,49 @@ uint32_t obtener_espacio_libre_total(void) {
     return espacio_total;
 }
 
-void atender_creacion_segmento(int socket) {
+void atender_creacion_segmento(const void* payload, uint32_t payload_size, int socket) {
     int32_t pid;
     int32_t id_segmento;
     uint32_t tamanio;
 
-    recv(socket, &pid, sizeof(int32_t), MSG_WAITALL);
-    recv(socket, &id_segmento, sizeof(int32_t), MSG_WAITALL);
-    recv(socket, &tamanio, sizeof(uint32_t), MSG_WAITALL);
+    if (payload == NULL ||
+        payload_size != sizeof(pid) + sizeof(id_segmento) + sizeof(tamanio)) {
+        log_error(logger, "Tamaño inválido para crear segmento: %u", payload_size);
+        return;
+    }
+
+    const uint8_t* bytes = payload;
+    memcpy(&pid, bytes, sizeof(pid));
+    memcpy(&id_segmento, bytes + sizeof(pid), sizeof(id_segmento));
+    memcpy(
+        &tamanio,
+        bytes + sizeof(pid) + sizeof(id_segmento),
+        sizeof(tamanio));
 
     t_resultado_segmento resultado = crear_segmento(pid, id_segmento, tamanio);
 
-    send(socket, &resultado, sizeof(t_resultado_segmento), 0);
+    if (resultado == SEGMENTO_CREADO) {
+        if (!enviar_mensaje(socket, OPCODE_ACK, NULL, 0)) {
+            log_error(logger, "No se pudo confirmar la creación del segmento %d", id_segmento);
+        }
+        return;
+    }
+
+    if (resultado == NECESITA_COMPACTACION) {
+        t_compact_required respuesta = {
+            .pid = (uint32_t) pid,
+            .segment_id = (uint32_t) id_segmento,
+            .tamanio = tamanio
+        };
+
+        if (!enviar_mensaje(
+                socket,
+                OPCODE_COMPACT_REQUIRED,
+                &respuesta,
+                sizeof(respuesta))) {
+            log_error(logger, "No se pudo solicitar compactación al Kernel Scheduler");
+        }
+    }
 }
 
 t_proceso_memoria* buscar_proceso_por_pid(int pid) {
@@ -360,16 +409,23 @@ t_hueco* seleccionar_hueco_worst_fit(uint32_t tamanio) {
 
 // ELIMINAR SEGMENTO
 
-void atender_eliminacion_segmento(int socket) {
+void atender_eliminacion_segmento(const void* payload, uint32_t payload_size, int socket) {
+    (void) socket;
+
     int32_t pid;
     int32_t id_segmento;
 
-    recv(socket, &pid, sizeof(int32_t), MSG_WAITALL);
-    recv(socket, &id_segmento, sizeof(int32_t), MSG_WAITALL);
+    if (payload == NULL ||
+        payload_size != sizeof(pid) + sizeof(id_segmento)) {
+        log_error(logger, "Tamaño inválido para eliminar segmento: %u", payload_size);
+        return;
+    }
 
-    t_resultado_segmento resultado = eliminar_segmento(pid, id_segmento);
+    const uint8_t* bytes = payload;
+    memcpy(&pid, bytes, sizeof(pid));
+    memcpy(&id_segmento, bytes + sizeof(pid), sizeof(id_segmento));
 
-    send(socket,&resultado,sizeof(t_resultado_segmento),0);
+    eliminar_segmento(pid, id_segmento);
 }
 
 t_resultado_segmento eliminar_segmento(int pid,int id_segmento) {
@@ -434,37 +490,6 @@ t_segmento* buscar_segmento_por_id(t_proceso_memoria* proceso,int id_segmento){
 }
 
 //COMPACTACION
-
-bool enviar_todo(int socket, const void* datos, size_t tamanio) {
-    size_t bytes_enviados = 0;
-
-    while (bytes_enviados < tamanio) {
-        ssize_t resultado = send(socket,(const char*) datos + bytes_enviados,tamanio - bytes_enviados,0);
-
-        if (resultado <= 0) {
-            return false;
-        }
-        bytes_enviados += (size_t) resultado;
-    }
-
-    return true;
-}
-
-bool recibir_todo(int socket, void* destino, size_t tamanio) {
-    size_t bytes_recibidos = 0;
-
-    while (bytes_recibidos < tamanio) {
-        ssize_t resultado = recv(socket,(char*) destino + bytes_recibidos,tamanio - bytes_recibidos,0);
-
-        if (resultado <= 0) {
-            return false;
-        }
-        bytes_recibidos += (size_t) resultado;
-    }
-
-    return true;
-}
-
 
 // compara dos segmentos segun su base global
 bool segmento_tiene_menor_base(void* elemento_a, void* elemento_b) {
@@ -925,19 +950,25 @@ bool traducir_direccion_logica(int pid,uint32_t direccion_logica,uint32_t tamani
     return true;
 }
 
-void atender_lectura_datos(int socket) {
+void atender_lectura_datos(const void* payload, uint32_t payload_size, int socket) {
     int32_t pid;
     uint32_t direccion_logica;
     uint32_t tamanio;
 
-    if (recv(socket,&pid,sizeof(int32_t),MSG_WAITALL) <= 0 ||
-        recv(socket,&direccion_logica,sizeof(uint32_t),MSG_WAITALL) <= 0 ||
-        recv(socket,&tamanio,sizeof(uint32_t),MSG_WAITALL) <= 0) {
+    if (payload == NULL ||
+        payload_size != sizeof(pid) + sizeof(direccion_logica) + sizeof(tamanio)) {
 
         log_error(logger,"No se pudieron recibir los datos de lectura");
-
         return;
     }
+
+    const uint8_t* bytes = payload;
+    memcpy(&pid, bytes, sizeof(pid));
+    memcpy(&direccion_logica, bytes + sizeof(pid), sizeof(direccion_logica));
+    memcpy(
+        &tamanio,
+        bytes + sizeof(pid) + sizeof(direccion_logica),
+        sizeof(tamanio));
 
     pthread_mutex_lock(&mutex_operaciones_memoria);
 
@@ -947,11 +978,6 @@ void atender_lectura_datos(int socket) {
 
     if (!traduccion_exitosa) {
         pthread_mutex_unlock(&mutex_operaciones_memoria);
-
-        t_resultado_memoria resultado = ERROR_MEMORIA;
-
-        send(socket,&resultado,sizeof(t_resultado_memoria),0);
-
         return;
     }
 
@@ -960,20 +986,34 @@ void atender_lectura_datos(int socket) {
     pthread_mutex_unlock(&mutex_operaciones_memoria);
 
     if (datos == NULL) {
-        t_resultado_memoria resultado = ERROR_MEMORIA;
-
-        send(socket,&resultado,sizeof(t_resultado_memoria),0);
-
         return;
     }
 
-    t_resultado_memoria resultado = MEMORIA_LEIDA;
+    if (tamanio > UINT32_MAX - sizeof(uint32_t)) {
+        log_error(logger, "La lectura es demasiado grande para serializarla");
+        free(datos);
+        return;
+    }
 
-    send(socket,&resultado,sizeof(t_resultado_memoria),0);
+    uint32_t tamanio_respuesta = sizeof(uint32_t) + tamanio;
+    void* respuesta = malloc(tamanio_respuesta);
 
-    send(socket,&tamanio,sizeof(uint32_t),0);
+    if (respuesta == NULL) {
+        log_error(logger, "No se pudo reservar la respuesta de lectura");
+        free(datos);
+        return;
+    }
 
-    enviar_todo(socket,datos,tamanio);
+    memcpy(respuesta, &tamanio, sizeof(tamanio));
+    memcpy((uint8_t*) respuesta + sizeof(tamanio), datos, tamanio);
+
+    if (!enviar_mensaje(
+            socket,
+            OPCODE_READ_MEMORY_RSP,
+            respuesta,
+            tamanio_respuesta)) {
+        log_error(logger, "No se pudo enviar la respuesta de lectura");
+    }
 
     log_info(logger,"## PID: %d - Lectura - Dir. Física: %u - Tamaño: %u",
         pid,
@@ -981,41 +1021,40 @@ void atender_lectura_datos(int socket) {
         tamanio
     );
 
+    free(respuesta);
     free(datos);
 }
 
-void atender_escritura_datos(int socket) {
+void atender_escritura_datos(const void* payload, uint32_t payload_size, int socket) {
+    (void) socket;
+
     int32_t pid;
     uint32_t direccion_logica;
     uint32_t tamanio;
 
-    if (recv(socket,&pid,sizeof(int32_t),MSG_WAITALL) <= 0 ||
-        recv(socket,&direccion_logica,sizeof(uint32_t),MSG_WAITALL) <= 0 ||
-        recv(socket,&tamanio,sizeof(uint32_t),MSG_WAITALL) <= 0 ||
-        tamanio == 0) {
+    const uint32_t tamanio_metadatos =
+        sizeof(pid) + sizeof(direccion_logica) + sizeof(tamanio);
+
+    if (payload == NULL || payload_size < tamanio_metadatos) {
 
         log_error(logger,"No se pudieron recibir los datos de escritura");
-
         return;
     }
 
-    void* datos = malloc(tamanio);
+    const uint8_t* bytes = payload;
+    memcpy(&pid, bytes, sizeof(pid));
+    memcpy(&direccion_logica, bytes + sizeof(pid), sizeof(direccion_logica));
+    memcpy(
+        &tamanio,
+        bytes + sizeof(pid) + sizeof(direccion_logica),
+        sizeof(tamanio));
 
-    if (datos == NULL) {
-        t_resultado_memoria resultado = ERROR_MEMORIA;
-
-        send(socket,&resultado,sizeof(t_resultado_memoria),0);
-
+    if (tamanio == 0 || tamanio != payload_size - tamanio_metadatos) {
+        log_error(logger,"Tamaño inválido para los bytes de escritura");
         return;
     }
 
-    if (!recibir_todo(socket,datos,tamanio)) {
-
-        log_error(logger,"No se pudieron recibir los bytes a escribir");
-
-        free(datos);
-        return;
-    }
+    const void* datos = bytes + tamanio_metadatos;
 
     pthread_mutex_lock(&mutex_operaciones_memoria);
 
@@ -1031,12 +1070,6 @@ void atender_escritura_datos(int socket) {
 
     pthread_mutex_unlock(&mutex_operaciones_memoria);
 
-    free(datos);
-
-    t_resultado_memoria resultado = escritura_exitosa ? MEMORIA_ESCRITA : ERROR_MEMORIA;
-
-    send(socket,&resultado,sizeof(t_resultado_memoria),0);
-
     if (escritura_exitosa) {
         log_info(logger,"## PID: %d - Escritura - Dir. Física: %u - Tamaño: %u",
             pid,
@@ -1048,24 +1081,17 @@ void atender_escritura_datos(int socket) {
 
 // ---- SUSPENCION DE PROCESO ----
 
-void atender_suspension_proceso(int socket) {
-    uint32_t payload_size;
+void atender_suspension_proceso(const void* payload, uint32_t payload_size, int socket) {
+    (void) socket;
+
     uint32_t pid;
 
-    if (!recibir_todo(socket,&payload_size,sizeof(payload_size))) {
-        log_error(logger,"No se pudo recibir el tamaño del pedido de suspensión");
-        return;
-    }
-
-    if (payload_size != sizeof(pid)) {
+    if (payload == NULL || payload_size != sizeof(pid)) {
         log_error(logger,"Tamaño inválido para suspender proceso: %u",payload_size);
         return;
     }
 
-    if (!recibir_todo(socket,&pid,sizeof(pid))) {
-        log_error(logger,"No se pudo recibir el PID del proceso a suspender");
-        return;
-    }
+    memcpy(&pid, payload, sizeof(pid));
 
     t_resultado_proceso resultado = suspender_proceso((int) pid);
 
@@ -1074,9 +1100,6 @@ void atender_suspension_proceso(int socket) {
         return;
     }
 
-    if (!enviar_mensaje(socket,OPCODE_ACK,NULL,0)) {
-        log_error(logger,"No se pudo confirmar la suspensión del proceso %u",pid);
-    }
 }
 
 t_resultado_proceso suspender_proceso(int pid) {
@@ -1169,31 +1192,19 @@ void destruir_bitmap_swap() {
 
 // ---- DES-SUSPENSION DE PROCESOS ----
 
-void atender_desuspension_proceso(int socket) {
-    uint32_t payload_size;
+void atender_desuspension_proceso(const void* payload, uint32_t payload_size, int socket) {
     uint32_t pid;
 
-    if (!recibir_todo(socket,&payload_size,sizeof(payload_size))) {
-        log_error(logger,"No se pudo recibir el tamaño del pedido de desuspensión");
-        return;
-    }
-
-    if (payload_size != sizeof(pid)) {
+    if (payload == NULL || payload_size != sizeof(pid)) {
         log_error(logger,"Tamaño inválido para desuspender proceso: %u",payload_size);
         return;
     }
 
-    if (!recibir_todo(socket,&pid,sizeof(pid))) {
-        log_error(logger,"No se pudo recibir el PID del proceso a desuspender");
-        return;
-    }
+    memcpy(&pid, payload, sizeof(pid));
 
     t_resultado_proceso resultado = des_suspender_proceso((int) pid);
 
-    struct {
-        uint32_t pid;
-        uint8_t exito;
-    } __attribute__((packed)) respuesta = {
+    t_dessuspender_resultado respuesta = {
         .pid = pid,
         .exito =
             resultado == PROCESO_DES_SUSPENDIDO
@@ -1274,16 +1285,24 @@ void* leer_bloque_de_swap(int nro_bloque) {
     pthread_mutex_lock(&mutex_comunicacion_swap);
     
     // Enviamos la petición completa
-    send(swap_conexion_fd, &cod_op, sizeof(int), 0);
-    send(swap_conexion_fd, &nro_bloque, sizeof(int), 0);
+    bool peticion_enviada =
+        enviar_todo(swap_conexion_fd, &cod_op, sizeof(cod_op)) &&
+        enviar_todo(swap_conexion_fd, &nro_bloque, sizeof(nro_bloque));
+
+    if (!peticion_enviada) {
+        log_error(logger, "Error al solicitar el bloque %d a SWAP", nro_bloque);
+        pthread_mutex_unlock(&mutex_comunicacion_swap);
+        return NULL;
+    }
     
     // Reservamos la memoria
     void* buffer_bloque = malloc(tamanio_bloque_swap);
     
     // Esperamos la respuesta
-    ssize_t bytes_recibidos = recv(swap_conexion_fd, buffer_bloque, tamanio_bloque_swap, MSG_WAITALL);
-    
-    if (bytes_recibidos <= 0) {
+    if (!recibir_todo(
+            swap_conexion_fd,
+            buffer_bloque,
+            tamanio_bloque_swap)) {
         log_error(logger, "Error al recibir el bloque %d desde SWAP. Se desconectó o falló la red.", nro_bloque);
         free(buffer_bloque);
         
@@ -1314,22 +1333,21 @@ void escribir_memoria_fisica(int pid, uint32_t dir_fisica, void* buffer, uint32_
     // Protegemos el envío por red
     pthread_mutex_lock(&mutex_memory_sticks);
 
-    send(socket_ms, &cod_op, sizeof(int), 0);
-
-    // Envío los metadatos: a partir de qué byte físico escribir y cuánto ocupa
-    send(socket_ms, &dir_fisica, sizeof(uint32_t), 0);
-    send(socket_ms, &tamanio, sizeof(uint32_t), 0);
-
-    // Enviamos el contenido crudo (el payload)
-    send(socket_ms, buffer, tamanio, 0);
+    bool mensaje_enviado =
+        enviar_todo(socket_ms, &cod_op, sizeof(cod_op)) &&
+        enviar_todo(socket_ms, &dir_fisica, sizeof(dir_fisica)) &&
+        enviar_todo(socket_ms, &tamanio, sizeof(tamanio)) &&
+        enviar_todo(socket_ms, buffer, tamanio);
 
     // Esperamos la confirmación (el módulo Memory Stick debería devolverte un OK)
     int confirmacion = 0;
-    ssize_t bytes = recv(socket_ms, &confirmacion, sizeof(int), MSG_WAITALL);
+    bool confirmacion_recibida =
+        mensaje_enviado &&
+        recibir_todo(socket_ms, &confirmacion, sizeof(confirmacion));
 
     pthread_mutex_unlock(&mutex_memory_sticks);
 
-    if (bytes <= 0 || confirmacion != 1) {
+    if (!confirmacion_recibida || confirmacion != 1) {
         log_error(logger, "Fallo al escribir en la dirección física %d (MS desconectado o error)", dir_fisica);
     }
 }
@@ -1353,24 +1371,17 @@ void liberar_bloque_en_bitmap(int nro_bloque) {
 
 // ---- FINALIZACION DE PROCESOS ----
 
-void atender_finalizacion_proceso(int socket) {
-    uint32_t payload_size;
+void atender_finalizacion_proceso(const void* payload, uint32_t payload_size, int socket) {
+    (void) socket;
+
     uint32_t pid;
 
-    if (!recibir_todo(socket,&payload_size,sizeof(payload_size))) {
-        log_error(logger,"No se pudo recibir el tamaño del pedido de finalización");
-        return;
-    }
-
-    if (payload_size != sizeof(pid)) {
+    if (payload == NULL || payload_size != sizeof(pid)) {
         log_error(logger,"Tamaño inválido para finalizar proceso: %u",payload_size);
         return;
     }
 
-    if (!recibir_todo(socket,&pid,sizeof(pid))) {
-        log_error(logger,"No se pudo recibir el PID del proceso a finalizar");
-        return;
-    }
+    memcpy(&pid, payload, sizeof(pid));
 
     finalizar_proceso_memoria((int) pid);
 }

@@ -10,8 +10,35 @@
 #include<errno.h> // Necesario para leer el código del error
 
 #include<string.h>
+#include<stdint.h>
+#include<stdbool.h>
 #include<commons/error.h>
 #include <pthread.h>
+
+typedef struct {
+    uint32_t opcode;
+    uint32_t payload_size;
+} __attribute__((packed)) t_header;
+
+_Static_assert(sizeof(t_header) == 8,
+               "t_header debe ocupar exactamente 8 bytes");
+
+typedef struct {
+    uint32_t pid;
+    uint32_t segment_id;
+    uint32_t tamanio;
+} __attribute__((packed)) t_compact_required;
+
+_Static_assert(sizeof(t_compact_required) == 12,
+               "t_compact_required debe ocupar exactamente 12 bytes");
+
+typedef struct {
+    uint32_t pid;
+    uint8_t exito;
+} __attribute__((packed)) t_dessuspender_resultado;
+
+_Static_assert(sizeof(t_dessuspender_resultado) == 5,
+               "t_dessuspender_resultado debe ocupar exactamente 5 bytes");
 
 typedef void (*t_handler)(int cod_op, int socket, t_log* logger);
 
@@ -48,8 +75,12 @@ typedef enum {
     OPCODE_UNSUSPEND_RESULT = 0x0106,
     OPCODE_FINISH_PROCESS = 0x0107,
     OPCODE_READ_MEMORY = 0x0108,
+    OPCODE_READ_MEMORY_RSP = 0x0109,
     OPCODE_WRITE_MEMORY = 0x010A,
-    OPCODE_COMPACT_ACK = 0x010C
+    OPCODE_COMPACT_ACK = 0x010C,
+    OPCODE_COMPACT_FINISHED = 0x010D,
+    OPCODE_MEMORY_CORRUPTED = 0x010E,
+    OPCODE_NEW_MS_AVAILABLE = 0x010F
 } op_code;
 
 int crear_servidor(char*, t_log*);
@@ -64,5 +95,7 @@ int crear_conexion(char *, char*, t_log*);
 void handshake_cliente(int, t_log*);
 void liberar_conexion(int);
 int iniciar_conexion(char*, char*, t_log*);
+bool enviar_todo(int socket, const void* datos, size_t tamanio);
+bool recibir_todo(int socket, void* destino, size_t tamanio);
 
 #endif /* SOCKET_H_ */

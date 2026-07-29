@@ -1,6 +1,8 @@
 #include "comunicacion.h"
 #include "operaciones.h"
 
+#define MAX_PAYLOAD_SIZE (64U * 1024U * 1024U)
+
 int kernel_scheduler_conexion_fd;
 
 void* atender_hilo_kernel_scheduler(void* arg){
@@ -14,17 +16,46 @@ void* atender_hilo_kernel_scheduler(void* arg){
         log_info(logger, "Conectado con Kernel Scheduler");
         
         while(1) {
-            // Esperamos operacion de scheduler
-            int cod_op = recibir_operacion(kernel_scheduler_conexion_fd);
-            
-            // Verifico que sea válido el cod_op
-            if (cod_op == -1) {
+            t_header header;
+            void* payload = NULL;
+
+            if (!recibir_todo(kernel_scheduler_conexion_fd, &header, sizeof(header))) {
                 log_error(logger, "El KERNEL SCHEDULER se ha desconectado");
                 break;
             }
-            
-            // Proceso cod_op
-            atender_peticion_kernel_scheduler(cod_op, kernel_scheduler_conexion_fd, logger);
+
+            if (header.payload_size > MAX_PAYLOAD_SIZE) {
+                log_error(logger,
+                    "Payload demasiado grande enviado por Kernel Scheduler: %u bytes",
+                    header.payload_size);
+                break;
+            }
+
+            if (header.payload_size > 0) {
+                payload = malloc(header.payload_size);
+
+                if (payload == NULL) {
+                    log_error(logger,
+                        "No se pudo reservar memoria para el payload de Kernel Scheduler");
+                    break;
+                }
+
+                if (!recibir_todo(kernel_scheduler_conexion_fd, payload, header.payload_size)) {
+                    log_error(logger,
+                        "No se pudo recibir el payload completo de Kernel Scheduler");
+                    free(payload);
+                    break;
+                }
+            }
+
+            atender_peticion_kernel_scheduler(
+                header.opcode,
+                payload,
+                header.payload_size,
+                kernel_scheduler_conexion_fd,
+                logger);
+
+            free(payload);
         }
     } else { // Si falla la conexion
         log_error(logger, "ERROR no se pudo conectar con kernel scheduler");
@@ -33,65 +64,77 @@ void* atender_hilo_kernel_scheduler(void* arg){
     return NULL;
 }
 
-void atender_peticion_kernel_scheduler(int cod_op, int socket, t_log* logger) {
+void atender_peticion_kernel_scheduler(uint32_t cod_op, const void* payload, uint32_t payload_size, int socket, t_log* logger) {
      
     switch (cod_op) {
 
         case OPCODE_CREATE_PROCESS: { //necesitamos: PID + path del archivo de instrucciones
-            atender_creacion_proceso(socket);
+            atender_creacion_proceso(payload, payload_size, socket);
             break;
         }
 
         case OPCODE_CREATE_SEGMENT: { //necesitamos: PID + ID del segmento + tamaño
-            atender_creacion_segmento(socket);
+            atender_creacion_segmento(payload, payload_size, socket);
             break;
         }
 
         case OPCODE_DELETE_SEGMENT: { //necesitamos: PID + ID del segmento a eliminar
-            atender_eliminacion_segmento(socket);
+            atender_eliminacion_segmento(payload, payload_size, socket);
             break;
         }
 
         case OPCODE_SUSPEND_PROCESS: {
-            atender_suspension_proceso(socket);
+            atender_suspension_proceso(payload, payload_size, socket);
             break;
         }
 
         case OPCODE_UNSUSPEND_PROCESS: {
-            atender_desuspension_proceso(socket);
+            atender_desuspension_proceso(payload, payload_size, socket);
             break;
         }
 
         case OPCODE_FINISH_PROCESS: {
-            atender_finalizacion_proceso(socket);
+            atender_finalizacion_proceso(payload, payload_size, socket);
             break;
         }
 
         case OPCODE_COMPACT_ACK: {
- 
-            if (compactar_memoria()) {
-                int32_t respuesta = OPCODE_ACK;
-                send(socket, &respuesta, sizeof(respuesta), 0);
-            } else {
-                log_error(logger,"No se pudo completar la compactación");
-            }
-
+            atender_confirmacion_compactacion(payload, payload_size, socket, logger);
             break;
         }
 
         case OPCODE_READ_MEMORY:{ //necesitamos: PID + dirección lógica + tamaño
-            atender_lectura_datos(socket);
+            atender_lectura_datos(payload, payload_size, socket);
             break;
         }
 
         case OPCODE_WRITE_MEMORY: { //necesitamos: PID + dirección lógica + tamaño + bytes
-            atender_escritura_datos(socket);
+            atender_escritura_datos(payload, payload_size, socket);
             break;
         }
 
         default:
             log_error(logger, "Kernel Scheduler envió una operación desconocida: %d", cod_op);
             break;
+    }
+}
+
+void atender_confirmacion_compactacion(const void* payload, uint32_t payload_size, int socket, t_log* logger) {
+    (void) payload;
+
+    if (payload_size != 0) {
+        log_error(logger,
+            "Tamaño inválido para confirmar compactación: %u",
+            payload_size);
+        return;
+    }
+
+    if (compactar_memoria()) {
+        if (!enviar_mensaje(socket, OPCODE_COMPACT_FINISHED, NULL, 0)) {
+            log_error(logger, "No se pudo confirmar la finalización de la compactación");
+        }
+    } else {
+        log_error(logger,"No se pudo completar la compactación");
     }
 }
 
@@ -103,8 +146,17 @@ void* atender_hilo_swap(void* arg){
     if (swap_conexion_fd){
         log_info(logger, "Conectado con Swap");
 
-        recv(swap_conexion_fd, &tamanio_swap_total, sizeof(uint32_t), MSG_WAITALL);
-        recv(swap_conexion_fd, &tamaño_bloque_swap, sizeof(uint32_t), MSG_WAITALL);
+        if (!recibir_todo(
+                swap_conexion_fd,
+                &tamanio_swap_total,
+                sizeof(tamanio_swap_total)) ||
+            !recibir_todo(
+                swap_conexion_fd,
+                &tamaño_bloque_swap,
+                sizeof(tamaño_bloque_swap))) {
+            log_error(logger, "No se pudo recibir la configuración completa de Swap");
+            return NULL;
+        }
 
         inicializar_bitmap_swap(tamanio_swap_total, tamaño_bloque_swap);
         // TODO : FALTARIA AGREGAR QUE PASA CON SWAP - AUNQUE SOLO SE USA PARA SUSPENDER O DES-SUSPENDER PROCESOS
@@ -182,9 +234,10 @@ void* atender_cliente_memory_stick(void* arg) {
     
     int32_t tamanio_memory_stick;
 
-    int bytes_recibidos = recv(socket_memory_stick, &tamanio_memory_stick, sizeof(int32_t), MSG_WAITALL);
-
-    if (bytes_recibidos <= 0) {
+    if (!recibir_todo(
+            socket_memory_stick,
+            &tamanio_memory_stick,
+            sizeof(tamanio_memory_stick))) {
         log_error(logger, "El Memory Stick se desconectó antes de informar su tamaño");
         close(socket_memory_stick);
         return NULL;
@@ -208,9 +261,10 @@ void* atender_cliente_memory_stick(void* arg) {
     while (1) {
         int32_t cod_op;
 
-        int resultado = recv(socket_memory_stick, &cod_op, sizeof(int32_t), MSG_WAITALL);
-
-        if (resultado <= 0) {
+        if (!recibir_todo(
+                socket_memory_stick,
+                &cod_op,
+                sizeof(cod_op))) {
             log_error(logger, "Se desconectó un Memory Stick");
             manejar_desconexion_memory_stick(socket_memory_stick);
             break;
@@ -303,23 +357,14 @@ void manejar_desconexion_memory_stick(int socket) {
     notificar_memoria_corrupta_al_scheduler();
 }
 
-bool enviar_codigo_al_scheduler(int32_t codigo) {
-    pthread_mutex_lock(&mutex_scheduler);
-
-    if (socket_kernel_scheduler < 0) {
+bool enviar_codigo_al_scheduler(uint32_t codigo) {
+    if (kernel_scheduler_conexion_fd < 0) {
         log_error(logger, "No se pudo avisar al Kernel Scheduler");
-
-        pthread_mutex_unlock(&mutex_scheduler);
         return false;
     }
 
-    ssize_t bytes_enviados = send(socket_kernel_scheduler, &codigo, sizeof(int32_t), 0);
-
-    pthread_mutex_unlock(&mutex_scheduler);
-
-    if (bytes_enviados != sizeof(int32_t)) {
+    if (!enviar_mensaje(kernel_scheduler_conexion_fd, codigo, NULL, 0)) {
         log_error(logger,"No se pudo enviar correctamente el aviso al Kernel Scheduler");
-
         return false;
     }
 
@@ -327,17 +372,13 @@ bool enviar_codigo_al_scheduler(int32_t codigo) {
 }
 
 void notificar_memoria_disponible_al_scheduler() {
-    int32_t codigo = MEMORIA_DISPONIBLE;
-
-    if (enviar_codigo_al_scheduler(codigo)) {
+    if (enviar_codigo_al_scheduler(OPCODE_NEW_MS_AVAILABLE)) {
         log_info(logger, "Se notificó al Kernel Scheduler que hay más memoria disponible");
     }
 }
 
 void notificar_memoria_corrupta_al_scheduler() {
-    int32_t codigo = MEMORIA_CORRUPTA;
-
-    if (enviar_codigo_al_scheduler(codigo)) {
+    if (enviar_codigo_al_scheduler(OPCODE_MEMORY_CORRUPTED)) {
         log_info(logger, "Se notificó corrupción de memoria al Kernel Scheduler");
     }
 }
@@ -355,7 +396,7 @@ bool atender_handshake_cpu(int socket_cpu,const void* payload,uint32_t payload_s
 }
 
 bool recibir_mensaje_cpu(int socket_cpu,uint32_t* opcode,void** payload,uint32_t* payload_size) {
-    t_header_cpu header;
+    t_header header;
 
     if (!recibir_todo(socket_cpu, &header, sizeof(header))) {
         return false;
@@ -364,6 +405,13 @@ bool recibir_mensaje_cpu(int socket_cpu,uint32_t* opcode,void** payload,uint32_t
     *opcode = header.opcode;
     *payload_size = header.payload_size;
     *payload = NULL;
+
+    if (header.payload_size > MAX_PAYLOAD_SIZE) {
+        log_error(logger,
+            "Payload demasiado grande enviado por CPU: %u bytes",
+            header.payload_size);
+        return false;
+    }
 
     if (header.payload_size == 0) {
         return true;
@@ -380,29 +428,24 @@ bool recibir_mensaje_cpu(int socket_cpu,uint32_t* opcode,void** payload,uint32_t
     return true;
 }
 
-bool enviar_mensaje(int socket_cpu,uint32_t opcode,const void* payload,uint32_t payload_size) {
-    
-    t_header_cpu header = {
+bool enviar_mensaje(int socket,uint32_t opcode,const void* payload,uint32_t payload_size) {
+    if (payload_size > 0 && payload == NULL) {
+        return false;
+    }
+
+    t_header header = {
         .opcode = opcode,
         .payload_size = payload_size
     };
 
-    size_t tamanio_total = sizeof(header) + payload_size;
-    void* mensaje = malloc(tamanio_total);
-
-    if (mensaje == NULL) {
+    if (!enviar_todo(socket, &header, sizeof(header))) {
         return false;
     }
 
-    memcpy(mensaje, &header, sizeof(header));
-
-    if (payload_size > 0) {
-        memcpy((char*) mensaje + sizeof(header), payload, payload_size);
+    if (payload_size == 0) {
+        return true;
     }
 
-    bool enviado = enviar_todo(socket_cpu, mensaje, tamanio_total);
-    free(mensaje);
-
-    return enviado;
+    return enviar_todo(socket, payload, payload_size);
 }
 

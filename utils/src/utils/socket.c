@@ -1,5 +1,53 @@
 #include"socket.h"
 
+bool enviar_todo(int socket, const void* datos, size_t tamanio) {
+    size_t bytes_enviados = 0;
+
+    while (bytes_enviados < tamanio) {
+        ssize_t resultado = send(
+            socket,
+            (const char*) datos + bytes_enviados,
+            tamanio - bytes_enviados,
+            0);
+
+        if (resultado < 0 && errno == EINTR) {
+            continue;
+        }
+
+        if (resultado <= 0) {
+            return false;
+        }
+
+        bytes_enviados += (size_t) resultado;
+    }
+
+    return true;
+}
+
+bool recibir_todo(int socket, void* destino, size_t tamanio) {
+    size_t bytes_recibidos = 0;
+
+    while (bytes_recibidos < tamanio) {
+        ssize_t resultado = recv(
+            socket,
+            (char*) destino + bytes_recibidos,
+            tamanio - bytes_recibidos,
+            0);
+
+        if (resultado < 0 && errno == EINTR) {
+            continue;
+        }
+
+        if (resultado <= 0) {
+            return false;
+        }
+
+        bytes_recibidos += (size_t) resultado;
+    }
+
+    return true;
+}
+
 //------------------SERVIDOR----------------------
 
 int crear_servidor(char* puerto, t_log* logger)
@@ -84,30 +132,29 @@ void* esperar_cliente(void* parametros)
 }
 
 void handshake_server(int socket_cliente, t_log* logger){
-	
-	// Variable para llevar conteo de bytes enviados/recibidos
-	size_t bytes;
-	
 	int32_t handshake;
 	int32_t resultOk = 0;
 	int32_t resultError = -1;
 
-	bytes = recv(socket_cliente, &handshake, sizeof(int32_t), MSG_WAITALL);
-	log_info(logger, "bytes recibidos %lu", bytes);
+	if (!recibir_todo(socket_cliente, &handshake, sizeof(handshake))) {
+		log_error(logger, "No se pudo recibir el handshake");
+		return;
+	}
+
+	log_info(logger, "bytes recibidos %lu", sizeof(handshake));
 	
 	if (handshake == 99) {
-    	bytes = send(socket_cliente, &resultOk, sizeof(int32_t), 0);
+		enviar_todo(socket_cliente, &resultOk, sizeof(resultOk));
 		log_info(logger, "Handshake OK");
 	} else {
-    	bytes = send(socket_cliente, &resultError, sizeof(int32_t), 0);
+		enviar_todo(socket_cliente, &resultError, sizeof(resultError));
 		log_info(logger, "Handshake ERROR");
 	}
 }
 int recibir_operacion(int socket_cliente){
 	int cod_op;
 
-    int bytes = recv(socket_cliente, &cod_op, sizeof(int32_t), MSG_WAITALL);
-    if (bytes > 0) {
+    if (recibir_todo(socket_cliente, &cod_op, sizeof(cod_op))) {
         return cod_op;
     } else {
         return -1; 
@@ -195,13 +242,20 @@ int crear_conexion(char* ip, char* puerto, t_log* logger) {
 
 void handshake_cliente(int socket_cliente, t_log* logger){
 
-    size_t bytes;
 	int32_t handshake = 99;
 	int32_t result;
 
-	bytes = send(socket_cliente, &handshake, sizeof(int32_t), 0);
-	log_info(logger, "bytes enviados %lu", bytes);
-	bytes = recv(socket_cliente, &result, sizeof(int32_t), MSG_WAITALL);
+	if (!enviar_todo(socket_cliente, &handshake, sizeof(handshake))) {
+		log_error(logger, "No se pudo enviar el handshake");
+		return;
+	}
+
+	log_info(logger, "bytes enviados %lu", sizeof(handshake));
+
+	if (!recibir_todo(socket_cliente, &result, sizeof(result))) {
+		log_error(logger, "No se pudo recibir la respuesta del handshake");
+		return;
+	}
 
 	if (result == 0) {
     	// Handshake OK
