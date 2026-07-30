@@ -40,6 +40,42 @@ typedef struct {
 _Static_assert(sizeof(t_dessuspender_resultado) == 5,
                "t_dessuspender_resultado debe ocupar exactamente 5 bytes");
 
+typedef struct {
+    uint32_t tamanio_bytes;
+    uint32_t puerto_cpus;
+} __attribute__((packed)) t_ms_identificacion;
+
+typedef struct {
+    uint32_t block_size;
+    uint32_t swap_size;
+} __attribute__((packed)) t_swap_identificacion;
+
+typedef struct {
+    uint32_t numero_bloque;
+    uint32_t tamanio;
+    uint8_t datos[];
+} __attribute__((packed)) t_swap_escribir;
+
+typedef struct {
+    uint32_t numero_bloque;
+} __attribute__((packed)) t_swap_leer;
+
+typedef struct {
+    uint32_t tamanio;
+    uint8_t datos[];
+} __attribute__((packed)) t_swap_leer_respuesta;
+
+_Static_assert(sizeof(t_swap_identificacion) == 8,
+               "t_swap_identificacion debe ocupar exactamente 8 bytes");
+_Static_assert(sizeof(t_ms_identificacion) == 8,
+               "t_ms_identificacion debe ocupar exactamente 8 bytes");
+_Static_assert(sizeof(t_swap_escribir) == 8,
+               "t_swap_escribir debe tener 8 bytes de metadatos");
+_Static_assert(sizeof(t_swap_leer) == 4,
+               "t_swap_leer debe ocupar exactamente 4 bytes");
+_Static_assert(sizeof(t_swap_leer_respuesta) == 4,
+               "t_swap_leer_respuesta debe tener 4 bytes de metadatos");
+
 typedef void (*t_handler)(int cod_op, int socket, t_log* logger);
 
 typedef struct{
@@ -58,7 +94,10 @@ typedef struct{
 // codigos de operación
 typedef enum {
     //entre kernel memory y cpu
+    OPCODE_HANDSHAKE_KS = 0x0001,
     OPCODE_HANDSHAKE_CPU_KM = 0x0002,
+    OPCODE_HANDSHAKE_MS = 0x0005,
+    OPCODE_HANDSHAKE_SWAP = 0x0006,
     OPCODE_ACK = 0x00FF,
     OPCODE_FETCH_INSTRUCTION = 0x0301,
     OPCODE_INSTRUCTION_RSP = 0x0302,
@@ -85,6 +124,10 @@ typedef enum {
     OPCODE_KM_MS_READ = 0x0501,
     OPCODE_KM_MS_READ_RSP = 0x0502,
     OPCODE_KM_MS_WRITE = 0x0503,
+    // entre kernel memory y SWAP
+    OPCODE_SWAP_WRITE = 0x0601,
+    OPCODE_SWAP_READ = 0x0602,
+    OPCODE_SWAP_READ_RSP = 0x0603,
     // entre kernel memory y cpu
     OPCODE_MS_WRITE = 0x0403,
     OPCODE_MS_READ_RSP = 0x0402,

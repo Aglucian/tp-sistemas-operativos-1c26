@@ -207,7 +207,8 @@ void atender_operaciones_memoria(
     }
 }
 
-void atender_cliente_cpu(t_hilo_cpu_args* args) {
+void* atender_cliente_cpu(void* arg) {
+    t_hilo_cpu_args* args = arg;
     t_log* logger = args->logger;
     int id_cpu = args->id_cpu;
 
@@ -227,9 +228,11 @@ void atender_cliente_cpu(t_hilo_cpu_args* args) {
     close(args->socket_cliente);
     free(args);
     log_info(logger, "Finalizando hilo de atencion para CPU #%d", id_cpu);
+    return NULL;
 }
 
-void atender_kernel_memory(t_hilo_kernel_memory_args* args) {
+void* atender_kernel_memory(void* arg) {
+    t_hilo_kernel_memory_args* args = arg;
     t_log* logger = args->logger;
 
     log_info(args->logger, "Atendiendo Kernel Memory");
@@ -248,4 +251,5 @@ void atender_kernel_memory(t_hilo_kernel_memory_args* args) {
     close(args->socket_kernel_memory);
     free(args);
     log_info(logger, "Finalizando hilo de atencion para Kernel Memory");
+    return NULL;
 }

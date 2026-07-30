@@ -14,7 +14,7 @@ void* atender_hilo_kernel_scheduler(void* arg){
     
     // Valido que se haya conectado
     if (kernel_scheduler_conexion_fd != -1){ // Se conecta bien
-        log_info(logger, "Conectado con Kernel Scheduler");
+        log_info(logger,"## Kernel Scheduler Conectado - FD del socket: %d",kernel_scheduler_conexion_fd);
         
         while(1) {
             t_header header;
@@ -141,29 +141,61 @@ void atender_confirmacion_compactacion(const void* payload, uint32_t payload_siz
 
 void* atender_hilo_swap(void* arg){
     int swap_fd = inicializarPuerto(config_get_string_value(aConfig, "PUERTO_SWAP"));
-    if (swap_fd) log_info(logger, "Escuchando Swap");
-    
-    swap_conexion_fd = escucharPuerto(swap_fd);
-    if (swap_conexion_fd){
-        log_info(logger, "Conectado con Swap");
-
-        if (!recibir_todo(
-                swap_conexion_fd,
-                &tamanio_swap_total,
-                sizeof(tamanio_swap_total)) ||
-            !recibir_todo(
-                swap_conexion_fd,
-                &tamaño_bloque_swap,
-                sizeof(tamaño_bloque_swap))) {
-            log_error(logger, "No se pudo recibir la configuración completa de Swap");
-            return NULL;
-        }
-
-        inicializar_bitmap_swap(tamanio_swap_total, tamaño_bloque_swap);
-        // TODO : FALTARIA AGREGAR QUE PASA CON SWAP - AUNQUE SOLO SE USA PARA SUSPENDER O DES-SUSPENDER PROCESOS
-    }else{
-        log_error(logger, "ERROR no se pudo conectar con swap");
+    if (swap_fd < 0) {
+        log_error(logger, "No se pudo iniciar el servidor para SWAP");
+        return NULL;
     }
+
+    log_info(logger, "Escuchando Swap");
+
+    int socket_swap = escucharPuerto(swap_fd);
+    close(swap_fd);
+
+    if (socket_swap < 0) {
+        log_error(logger, "ERROR no se pudo conectar con swap");
+        return NULL;
+    }
+
+    t_header header;
+    t_swap_identificacion identificacion;
+
+    if (!recibir_todo(socket_swap, &header, sizeof(header)) ||
+        header.opcode != OPCODE_HANDSHAKE_SWAP ||
+        header.payload_size != sizeof(identificacion) ||
+        !recibir_todo(socket_swap, &identificacion, sizeof(identificacion))) {
+
+        log_error(logger, "Handshake inválido de SWAP");
+        close(socket_swap);
+        return NULL;
+    }
+
+    if (identificacion.block_size == 0 ||
+        identificacion.swap_size < identificacion.block_size) {
+
+        log_error(logger,
+            "Configuración inválida de SWAP. Block size: %u - Swap size: %u",
+            identificacion.block_size,
+            identificacion.swap_size);
+        close(socket_swap);
+        return NULL;
+    }
+
+    tamanio_bloque_swap = identificacion.block_size;
+    tamanio_swap_total = identificacion.swap_size;
+    inicializar_bitmap_swap(tamanio_swap_total, tamanio_bloque_swap);
+
+    if (!enviar_mensaje(socket_swap, OPCODE_ACK, NULL, 0)) {
+        log_error(logger, "No se pudo confirmar el handshake de SWAP");
+        close(socket_swap);
+        return NULL;
+    }
+
+    swap_conexion_fd = socket_swap;
+    log_info(logger,
+        "SWAP conectado. Block size: %u - Swap size: %u",
+        tamanio_bloque_swap,
+        tamanio_swap_total);
+
     return NULL;
 }
 void* atender_cliente_cpu(void* arg) {
@@ -232,27 +264,53 @@ bool atender_peticion_cpu(uint32_t cod_op,const void* payload,uint32_t payload_s
 void* atender_cliente_memory_stick(void* arg) {
     int socket_memory_stick = *((int*) arg);
     free(arg);
-    
-    int32_t tamanio_memory_stick;
 
-    if (!recibir_todo(
+    t_header handshake;
+    t_ms_identificacion identificacion;
+
+    if (!recibir_todo(socket_memory_stick, &handshake, sizeof(handshake)) ||
+        handshake.opcode != OPCODE_HANDSHAKE_MS ||
+        handshake.payload_size != sizeof(identificacion) ||
+        !recibir_todo(
             socket_memory_stick,
-            &tamanio_memory_stick,
-            sizeof(tamanio_memory_stick))) {
-        log_error(logger, "El Memory Stick se desconectó antes de informar su tamaño");
+            &identificacion,
+            sizeof(identificacion))) {
+
+        log_error(logger, "Handshake inválido de Memory Stick");
         close(socket_memory_stick);
         return NULL;
     }
 
-    if (tamanio_memory_stick <= 0) {
-        log_error(logger, "El Memory Stick informó un tamaño inválido: %d", tamanio_memory_stick);
+    if (identificacion.tamanio_bytes == 0 ||
+        identificacion.puerto_cpus == 0 ||
+        identificacion.puerto_cpus > 65535) {
+
+        log_error(logger,
+            "Identificación inválida de Memory Stick. Tamaño: %u - Puerto CPUs: %u",
+            identificacion.tamanio_bytes,
+            identificacion.puerto_cpus);
         close(socket_memory_stick);
         return NULL;
     }
 
-    registrar_memory_stick(socket_memory_stick, (uint32_t) tamanio_memory_stick);
+    if (!registrar_memory_stick(
+            socket_memory_stick,
+            identificacion.tamanio_bytes,
+            identificacion.puerto_cpus)) {
 
-    log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio_memory_stick);
+        close(socket_memory_stick);
+        return NULL;
+    }
+
+    if (!enviar_mensaje(socket_memory_stick, OPCODE_ACK, NULL, 0)) {
+        log_error(logger, "No se pudo confirmar el handshake de Memory Stick");
+        manejar_desconexion_memory_stick(socket_memory_stick);
+        return NULL;
+    }
+
+    log_info(logger,
+        "## Memory Stick de %u bytes Conectada",
+        identificacion.tamanio_bytes);
 
     /*
      * Desde este punto el socket pertenece a t_memory_stick. Las operaciones
@@ -261,16 +319,22 @@ void* atender_cliente_memory_stick(void* arg) {
     return NULL;
 }
 
-void registrar_memory_stick(int socket, uint32_t tamanio) {
+bool registrar_memory_stick(
+    int socket,
+    uint32_t tamanio,
+    uint32_t puerto_cpus
+) {
     t_memory_stick* memory_stick = malloc(sizeof(t_memory_stick));
 
     if (memory_stick == NULL) {
         log_error(logger, "No se pudo reservar memoria para registrar el Memory Stick");
-        return;
+        return false;
     }
 
     memory_stick->socket = socket;
     memory_stick->tamanio = tamanio;
+    memory_stick->puerto_cpus = puerto_cpus;
+    memory_stick->disponible = true;
 
     pthread_mutex_init(&memory_stick->mutex_socket,NULL);
 
@@ -289,6 +353,7 @@ void registrar_memory_stick(int socket, uint32_t tamanio) {
     pthread_mutex_unlock(&mutex_registro_memory_stick);
 
     notificar_memoria_disponible_al_scheduler();
+    return true;
 }
 
 void agregar_hueco_libre(uint32_t base, uint32_t tamanio) {
@@ -327,10 +392,28 @@ void agregar_hueco_libre(uint32_t base, uint32_t tamanio) {
 }
 
 void manejar_desconexion_memory_stick(int socket) {
+    bool desconexion_nueva = false;
 
-    log_error(logger, "Memory Stick desconectado: la memoria se considera corrupta");
+    pthread_mutex_lock(&mutex_memory_sticks);
 
-    notificar_memoria_corrupta_al_scheduler();
+    for (int i = 0; i < list_size(memory_sticks); i++) {
+        t_memory_stick* memory_stick = list_get(memory_sticks, i);
+
+        if (memory_stick->socket == socket && memory_stick->disponible) {
+            memory_stick->disponible = false;
+            memory_stick->socket = -1;
+            desconexion_nueva = true;
+            break;
+        }
+    }
+
+    pthread_mutex_unlock(&mutex_memory_sticks);
+
+    if (desconexion_nueva) {
+        close(socket);
+        log_error(logger, "Memory Stick desconectado: la memoria se considera corrupta");
+        notificar_memoria_corrupta_al_scheduler();
+    }
 }
 
 bool enviar_codigo_al_scheduler(uint32_t codigo) {
@@ -366,7 +449,7 @@ bool atender_handshake_cpu(int socket_cpu,const void* payload,uint32_t payload_s
     memcpy(&identificacion, payload, sizeof(identificacion));
     identificacion.cpu_id[sizeof(identificacion.cpu_id) - 1] = '\0';
 
-    log_info(logger, "Handshake recibido de CPU %s", identificacion.cpu_id);
+    log_info(logger, "## CPU %s Conectada", identificacion.cpu_id);
 
     return enviar_mensaje(socket_cpu, OPCODE_ACK, NULL, 0);
 }

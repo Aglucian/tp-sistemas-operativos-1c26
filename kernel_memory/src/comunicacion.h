@@ -25,7 +25,7 @@ bool enviar_mensaje(int socket,uint32_t opcode,const void* payload,uint32_t payl
 void* atender_hilo_swap(void* arg);
 
 void* atender_cliente_memory_stick(void* arg);
-void registrar_memory_stick(int socket, uint32_t tamanio);
+bool registrar_memory_stick(int socket, uint32_t tamanio, uint32_t puerto_cpus);
 void manejar_desconexion_memory_stick(int socket);
 void agregar_hueco_libre(uint32_t base, uint32_t tamanio);
 bool enviar_codigo_al_scheduler(uint32_t codigo);

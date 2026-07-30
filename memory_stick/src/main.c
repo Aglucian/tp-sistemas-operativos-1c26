@@ -46,13 +46,40 @@ log_info(logger, "Conexión creada con Kernel Memory");
         log_error(logger, "No se pudo conectar a Kernel Memory");
         exit(EXIT_FAILURE);
     }
-int32_t tamano_memory_stick = tamano_memoria;
-if (!enviar_todo(conexion_kernel_memory, &tamano_memory_stick, sizeof(tamano_memory_stick))) {
-    log_error(logger, "No se pudo informar el tamanio a Kernel Memory");
+
+t_ms_identificacion identificacion = {
+    .tamanio_bytes = (uint32_t) tamano_memoria,
+    .puerto_cpus = (uint32_t) atoi(config_memory_stick.puerto_escucha)
+};
+
+if (!enviar_mensaje_memory_stick(
+        conexion_kernel_memory,
+        OPCODE_HANDSHAKE_MS,
+        &identificacion,
+        sizeof(identificacion))) {
+
+    log_error(logger, "No se pudo enviar el handshake a Kernel Memory");
     exit(EXIT_FAILURE);
 }
+
+t_header respuesta_handshake;
+
+if (!recibir_todo(
+        conexion_kernel_memory,
+        &respuesta_handshake,
+        sizeof(respuesta_handshake)) ||
+    respuesta_handshake.opcode != OPCODE_ACK ||
+    respuesta_handshake.payload_size != 0) {
+
+    log_error(logger, "Kernel Memory no confirmó el handshake");
+    exit(EXIT_FAILURE);
+}
+
 log_info(logger, "## Conectado a Kernel Memory");
-log_info(logger, "Tamanio informado a Kernel Memory: %d bytes", tamano_memoria);
+log_info(logger,
+    "Identificación informada a Kernel Memory: %d bytes - Puerto CPUs: %u",
+    tamano_memoria,
+    identificacion.puerto_cpus);
 
 t_hilo_kernel_memory_args* args_kernel_memory = malloc(sizeof(t_hilo_kernel_memory_args));
 validar_recurso(args_kernel_memory, "Argumentos Kernel Memory", "malloc");
@@ -65,7 +92,7 @@ args_kernel_memory->mutex_memoria = &mutex_memoria;
 int resultado_hilo_kernel_memory = pthread_create(
     &hilo_kernel_memory,
     NULL,
-    (void*) atender_kernel_memory,
+    atender_kernel_memory,
     (void*) args_kernel_memory
 );
 if (resultado_hilo_kernel_memory == 0) {
@@ -88,31 +115,21 @@ while (1) {
       
     if (*socket_cpu != -1) {
         log_info(logger, "Nueva CPU conectada");
-        
-        handshake_server(*socket_cpu, logger);
-        int id_cpu;
-        recv(*socket_cpu, &id_cpu, sizeof(int), MSG_WAITALL);
-        log_info(logger, "## CPU %d Conectada", id_cpu);
-        
-        if(id_cpu != -1){
+
         // argumentos para el hilo
         t_hilo_cpu_args* args = malloc(sizeof(t_hilo_cpu_args));
         args->socket_cliente = *socket_cpu;
         args->logger = logger;
         args->memoria_principal = memoria_principal;
-        args->id_cpu = id_cpu;
+        args->id_cpu = -1;
         args->config = &config_memory_stick;
         args->tamano_memoria = tamano_memoria;
         args->mutex_memoria = &mutex_memoria;
 
         pthread_t thread;
-        pthread_create(&thread, NULL, (void*) atender_cliente_cpu, (void*)args);
+        pthread_create(&thread, NULL, atender_cliente_cpu, (void*)args);
         pthread_detach(thread);
         free(socket_cpu);
-        } else {
-            log_error(logger,"Fallo el handshake con CPU");
-            free(socket_cpu);
-        }
     }
     }
 

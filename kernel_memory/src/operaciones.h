@@ -89,9 +89,9 @@ typedef enum {
 } t_resultado_memoria;
 
 // Bitmap para saber los bloques que estan ocupados en SWAP
-t_bitarray* bitmap_swap;
-void* bitmap_buffer;
-uint32_t cantidad_total_bloques_swap;
+extern t_bitarray* bitmap_swap;
+extern void* bitmap_buffer;
+extern uint32_t cantidad_total_bloques_swap;
 
 void inicializar_bitmap_swap(uint32_t tamano_total_swap, uint32_t tamano_bloque);
 void liberar_bloque_swap(int indice_bloque);
@@ -108,6 +108,7 @@ t_resultado_proceso suspender_proceso(int pid);
 t_resultado_proceso des_suspender_proceso(int pid);
 
 void finalizar_proceso_memoria(int pid);
+void liberar_segmentos_proceso(t_proceso_memoria* proceso);
 bool _ordenar_huecos_por_base(void* a, void* b);
 void consolidar_huecos_libres();
 void liberar_segmento_fisico(t_segmento* seg);

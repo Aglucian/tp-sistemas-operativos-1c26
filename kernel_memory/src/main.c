@@ -2,14 +2,28 @@
 #include "main.h"
 
 int main(int argc, char* argv[]) {
-        logger = iniciar_logger("tp_requiemSO.log", "log_kernel_memory");
+        
+    // ./bin/kernel_memory [Archivo Config]
+    if (argc != 2) {
+        fprintf(stderr,"Uso: %s [Archivo Config]\n",argv[0]);
+
+        return EXIT_FAILURE;
+    }
+
+    char* ruta_config = argv[1];
+
+    logger = iniciar_logger("tp_requiemSO.log", "log_kernel_memory");
         if (logger == NULL) return EXIT_FAILURE;
 
-        aConfig = iniciar_config("kernel_memory.config");
-        if(aConfig == NULL){
-            log_destroy(logger);
-            return EXIT_FAILURE;
-        }
+    aConfig = iniciar_config(ruta_config);
+
+    if (aConfig == NULL) {
+        log_error(logger,"No se pudo abrir el archivo de configuración: %s",ruta_config);
+
+        log_destroy(logger);
+        return EXIT_FAILURE;
+    }
+        
 
         config_kernel_memory = cargar_configuracion_memory(aConfig);
 
@@ -30,6 +44,10 @@ int main(int argc, char* argv[]) {
         pthread_join(thread_swap, NULL);
         pthread_join(thread_ms, NULL);
         pthread_join(thread_cpu, NULL);
+
+        list_destroy_and_destroy_elements(memory_sticks, destruir_memory_stick);
+        memory_sticks = NULL;
+        pthread_mutex_destroy(&mutex_memory_sticks);
 
         config_destroy(aConfig);
         log_destroy(logger);
@@ -101,6 +119,17 @@ void* servidor_cpu(void* arg){
         
     }
     return NULL;
+}
+
+void destruir_memory_stick(void* elemento) {
+    t_memory_stick* memory_stick = elemento;
+
+    if (memory_stick->disponible && memory_stick->socket >= 0) {
+        close(memory_stick->socket);
+    }
+
+    pthread_mutex_destroy(&memory_stick->mutex_socket);
+    free(memory_stick);
 }
 
 

@@ -37,8 +37,8 @@ typedef struct {
 }t_hilo_kernel_memory_args;
 
 t_config_memory_stick cargar_configuracion (t_config* config);
-void atender_cliente_cpu(t_hilo_cpu_args*);
-void atender_kernel_memory(t_hilo_kernel_memory_args*);
+void* atender_cliente_cpu(void* arg);
+void* atender_kernel_memory(void* arg);
 bool enviar_mensaje_memory_stick(int socket,uint32_t opcode,const void* payload,uint32_t payload_size);
 void atender_operaciones_memoria(int socket,int id_cpu,bool es_kernel_memory,t_log* logger,void* memoria_principal,
     int tamano_memoria,int memory_delay,pthread_mutex_t* mutex_memoria);

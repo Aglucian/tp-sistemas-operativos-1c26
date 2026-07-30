@@ -38,33 +38,37 @@ typedef struct {
 typedef struct {
     int socket;
     uint32_t tamanio;
+    uint32_t puerto_cpus;
     uint32_t base_global;
+    bool disponible;
     pthread_mutex_t mutex_socket;
 } t_memory_stick;
 
 
 t_config_kernel_memory cargar_configuracion_memory(t_config* config);
-t_config_kernel_memory config_kernel_memory;
+void inicializar_estructuras_kernel_memory(void);
 
-int swap_conexion_fd;
+extern t_config_kernel_memory config_kernel_memory;
 
-uint32_t tamanio_swap_total;
-uint32_t tamanio_bloque_swap;
+extern int swap_conexion_fd;
 
-t_config * aConfig;
-t_log *logger;
+extern uint32_t tamanio_swap_total;
+extern uint32_t tamanio_bloque_swap;
 
-int cpu_fd;
+extern t_config* aConfig;
+extern t_log* logger;
 
-t_list* memory_sticks;
-t_list* huecos_libres;
-t_list* procesos;
+extern int cpu_fd;
 
-uint32_t tamanio_memoria_total;
+extern t_list* memory_sticks;
+extern t_list* huecos_libres;
+extern t_list* procesos;
 
-pthread_mutex_t mutex_memory_sticks;
-pthread_mutex_t mutex_huecos;
-pthread_mutex_t mutex_procesos;
-pthread_mutex_t mutex_comunicacion_swap;
-pthread_mutex_t mutex_bitmap_swap;
+extern uint32_t tamanio_memoria_total;
+
+extern pthread_mutex_t mutex_memory_sticks;
+extern pthread_mutex_t mutex_huecos;
+extern pthread_mutex_t mutex_procesos;
+extern pthread_mutex_t mutex_comunicacion_swap;
+extern pthread_mutex_t mutex_bitmap_swap;
 #endif
