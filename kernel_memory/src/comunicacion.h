@@ -16,6 +16,7 @@ void* atender_hilo_kernel_scheduler(void* arg);
 void atender_peticion_kernel_scheduler(uint32_t cod_op, const void* payload, uint32_t payload_size, int socket_actual, t_log* logger);
 void atender_confirmacion_compactacion(const void* payload, uint32_t payload_size, int socket, t_log* logger);
 
+// Prototipos para manejar a cada cliente de MULTIPLES conexiones
 void* atender_cliente_cpu(void* arg);
 bool atender_peticion_cpu(uint32_t cod_op,const void* payload,uint32_t payload_size,int socket_actual,t_log* logger);
 bool atender_handshake_cpu(int socket_cpu,const void* payload,uint32_t payload_size);

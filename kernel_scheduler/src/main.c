@@ -1,111 +1,105 @@
 #include "main.h"
+#include "planificacion.h"
+#include "comunicacion.h"
+
+// Logs
+t_log* logger;
+
+//config
+t_config* config;
+t_config_kernel_scheduler config_kernel_scheduler;
+
+// Colas
+t_list* cola_new;
+
+t_list* cola_ready;
+
+t_list* cola_exec;
+
+t_list** colas_ready_multinivel;
+
+t_list* cpus;
+
+// Semaforos
+pthread_mutex_t mutex_cola_new = PTHREAD_MUTEX_INITIALIZER;
+
+pthread_mutex_t mutex_cola_ready = PTHREAD_MUTEX_INITIALIZER;
+
+pthread_mutex_t mutex_cola_exec = PTHREAD_MUTEX_INITIALIZER;
+
+pthread_mutex_t mutex_init_procesos = PTHREAD_MUTEX_INITIALIZER;
+
+pthread_mutex_t* mutex_cola_ready_multinivel;
+
+pthread_mutex_t mutex_cpus = PTHREAD_MUTEX_INITIALIZER;
+
+pthread_mutex_t mutex_kernel_memory = PTHREAD_MUTEX_INITIALIZER;
+
+sem_t sem_procesos_en_new;
+
+sem_t sem_procesos_en_ready;
+
+sem_t sem_cpus_disponibles;
+
+//Conexiones
+int conexion_kernel_memory;
+
+// Variables
+int init_procesos = 0;
 
 int main(int argc, char* argv[]) {
 
     saludar("kernel_scheduler");
 
     // Logs
-    t_log* logger;
     logger = iniciar_logger("kernel_scheduler.log","kernel_scheduler");
-    
 
-    //config
-    t_config* config;
-    t_config_kernel_scheduler config_kernel_scheduler;
-    config = iniciar_config("kernel_scheduler.config");
+    config = iniciar_config(argv[1]);
     config_kernel_scheduler = cargar_configuracion(config);
 
-    int puerto_inicial = config_get_int_value(config, "PUERTO_CPU"); 
-
-    // UN SOLO FORK para proteger al Main
-    int pid_admin_cpu = fork();
-
-    if (pid_admin_cpu == 0) {
-        log_info(logger, "Hola 1");
-        // Reservamos memoria para los argumentos iniciales
-        t_args_cambio_puerto* args_iniciales = malloc(sizeof(t_args_cambio_puerto));
-        args_iniciales->puerto_actual = puerto_inicial;
-        args_iniciales->tipo_conexion = "CPU";
-        args_iniciales->logger = logger;
-
-        // Arrancamos la cadena en el puerto inicial
-        esperar_multiples_cpus(args_iniciales);
-        
-        exit(0); 
+    // Colas
+    cola_new = list_create();
+    cola_ready = list_create();
+    cola_exec = list_create();
+    cpus = list_create();
+    colas_ready_multinivel = malloc(sizeof(t_list*) * config_kernel_scheduler.queues_quantity);
+    mutex_cola_ready_multinivel = malloc(sizeof(pthread_mutex_t) * config_kernel_scheduler.queues_quantity);
+    for (int i = 0; i < config_kernel_scheduler.queues_quantity; i++) {
+        pthread_mutex_init(&mutex_cola_ready_multinivel[i], NULL);
+        colas_ready_multinivel[i] = list_create();
     }
 
-    while(1){
-        sleep(1);
+    //Conexiones
+    conexion_kernel_memory = crear_conexion(config_kernel_scheduler.ip_kernel_memory, config_kernel_scheduler.puerto_kernel_memory, logger);
+    if (conexion_kernel_memory == -1) {
+        log_error(logger, "No se pudo conectar a Kernel Memory. Abortado.");
+        return EXIT_FAILURE;
     }
+    estrechar_mano_cliente(conexion_kernel_memory, OP_HANDSHAKE_KS, NULL, 0, logger);
+    log_info(logger, "## Conectado a Kernel Memory");
 
-    //Kernel Memory
-    // int conexion_kernel_memory;
-    // conexion_kernel_memory = iniciar_conexion(config_kernel_scheduler.ip_kernel_memory,config_kernel_scheduler.puerto_kernel_memory,logger);
+    sem_init(&sem_procesos_en_new, 0, 0);
+    sem_init(&sem_procesos_en_ready, 0, 0);
+    sem_init(&sem_cpus_disponibles, 0, 0);
+    crear_proceso(argv[2], 0);
+    crear_proceso("proceso_b", 2);
+    crear_proceso("proceso_c", 1);
 
-    //Finalizar Conexiones
+    pthread_t hilo_largo_plazo;
+    pthread_create(&hilo_largo_plazo, NULL, planificador_largo_plazo, NULL);
+    sleep(2);
 
-    // //Kernel Memory
-    // terminar_programa(conexion_kernel_memory,logger,config);
-    // liberar_conexion(conexion_kernel_memory);
+    pthread_t hilo_corto_plazo;
+    pthread_create(&hilo_corto_plazo, NULL, planificador_corto_plazo, NULL);
 
-    // //IO
-    // terminar_programa(conexion_io,logger,config);
-    // liberar_conexion(conexion_io);
+    pthread_t hilo_servidor_cpu;
+    pthread_create(&hilo_servidor_cpu, NULL, servidor_cpu, NULL);
 
-    // //CPU
-    // terminar_programa(conexion_cpu,logger,config);
-    // liberar_conexion(conexion_cpu);
-
+    pthread_join(hilo_largo_plazo, NULL);
+    pthread_join(hilo_corto_plazo, NULL);
+    pthread_join(hilo_servidor_cpu, NULL);
 
     return 0;
-}
-
-void* esperar_multiples_cpus(void* args_void) {
-    t_args_cambio_puerto* args = (t_args_cambio_puerto*) args_void;
-    t_log* logger = args->logger;
-
-    log_info(logger, "Entro a la funcion");
-
-    // Convertimos el puerto actual a string con memoria segura
-    char str_puerto[100];
-    sprintf(str_puerto, "%d", args->puerto_actual);
-
-    log_info(logger, "Abriendo escucha de %s en el puerto %s...", args->tipo_conexion, str_puerto);
-    
-    // 1. Creamos el servidor en el puerto actual
-    int socket_servidor = crear_servidor(str_puerto, logger);
-
-    // 2. Nos quedamos bloqueados esperando que se conecte la CPU de ESTE puerto
-    int *socket_cliente = malloc(sizeof(int));
-    *socket_cliente = accept(socket_servidor, NULL, NULL);
-    
-    log_info(logger, "¡Se conectó una CPU en el puerto %s!", str_puerto);
-    handshake_server(*socket_cliente, logger);
-
-    // 3. ¡EL TRUCO!: Como ya se conectó alguien aquí, disparamos el siguiente puerto
-    // Creamos los argumentos para el puerto + 1 (ej: 8001)
-    t_args_cambio_puerto* args_siguiente = malloc(sizeof(t_args_cambio_puerto));
-    args_siguiente->puerto_actual = args->puerto_actual + 1;
-    args_siguiente->tipo_conexion = args->tipo_conexion;
-    args_siguiente->logger = logger;
-
-    pthread_t hilo_siguiente_puerto;
-    // PASAMOS LA FUNCIÓN (sin ejecutarla con paréntesis) para que el nuevo hilo abra el puerto siguiente
-    pthread_create(&hilo_siguiente_puerto, NULL, esperar_multiples_cpus, (void*)args_siguiente);
-    pthread_detach(hilo_siguiente_puerto);
-
-    // 4. Este hilo actual se transforma en el encargado de atender a la CPU que se acaba de conectar
-    parametros_atender* args_atender = malloc(sizeof(parametros_atender));
-    args_atender->socket_cliente = socket_cliente;
-    args_atender->logger = logger;
-
-    // Ejecutamos tu función de atención de forma directa en este hilo
-    atender_cliente((void*)args_atender);
-
-    // Al terminar (desconexión), cerramos el socket de escucha de este puerto y liberamos memoria
-    close(socket_servidor);
-    free(args);
-    return NULL;
 }
 
 t_config_kernel_scheduler cargar_configuracion (t_config* config){
@@ -113,11 +107,18 @@ t_config_kernel_scheduler cargar_configuracion (t_config* config){
 
     config_kernel_scheduler.ip_kernel_memory = config_get_string_value(config,"IP_KERNEL_MEMORY");
     config_kernel_scheduler.puerto_kernel_memory = config_get_string_value(config,"PUERTO_KERNEL_MEMORY");
-    config_kernel_scheduler.ip_io = config_get_string_value(config,"IP_IO");
     config_kernel_scheduler.puerto_io = config_get_string_value(config,"PUERTO_IO");
-    config_kernel_scheduler.ip_cpu = config_get_string_value(config,"IP_CPU");
     config_kernel_scheduler.puerto_cpu = config_get_string_value(config,"PUERTO_CPU");
     config_kernel_scheduler.log_level = config_get_string_value(config,"LOG_LEVEL");
+    config_kernel_scheduler.planification_algorithm = config_get_string_value(config,"PLANIFICATION_ALGORITHM");
+    config_kernel_scheduler.queues_algorithms = config_get_array_value(config,"QUEUES_ALGORITHMS");
+    config_kernel_scheduler.queues_quantity = 0;
+    for (int i = 0; config_kernel_scheduler.queues_algorithms[i] != NULL; i++){
+        config_kernel_scheduler.queues_quantity++;
+    }
+    config_kernel_scheduler.rr_quantum = config_get_int_value(config,"RR_QUANTUM");
+    config_kernel_scheduler.queue_preemption = strcmp(config_get_string_value(config, "QUEUE_PREEMPTION"), "TRUE") == 0;
+    config_kernel_scheduler.suspension_timeout = config_get_int_value(config,"SUSPENSION_TIMEOUT");
 
     return config_kernel_scheduler;
 }

@@ -4,29 +4,27 @@
 #include <utils/hello.h>
 #include <utils/herramientas.h>
 #include <utils/utilidades.h>
-#include <utils/socket.h>
+#include <utils/comunicacion_utils.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdbool.h>
+#include <semaphore.h>
 
 typedef struct main
 {
     char* ip_kernel_memory;
     char* puerto_kernel_memory;
-    char* ip_io;
     char* puerto_io;
-    char* ip_cpu;
     char* puerto_cpu;
     char* log_level;
+    char* planification_algorithm;
+    char** queues_algorithms;
+    int queues_quantity;
+    int rr_quantum;
+    bool queue_preemption;
+    int suspension_timeout;
 } t_config_kernel_scheduler;
 
-typedef struct {
-    int puerto_actual;
-    char* tipo_conexion;
-    t_log* logger;
-} t_args_cambio_puerto;
-
 t_config_kernel_scheduler cargar_configuracion(t_config*);
-void* esperar_multiples_cpus(void* args_void);
-char* aumentarPuertoEnValor (char* puerto, int valor);
 
 #endif

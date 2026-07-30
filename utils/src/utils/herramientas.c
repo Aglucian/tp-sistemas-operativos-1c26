@@ -17,18 +17,14 @@ t_config* iniciar_config(char* ruta)
 	t_config* nuevo_config = config_create(ruta);
 
 	if (nuevo_config == NULL) {
-    	// ¡No se pudo crear el config!
-    	// Terminemos el programa
-		printf("pincho config");
-		abort();
+		fprintf(stderr, "Error: no se pudo abrir el archivo de configuracion '%s'\n", ruta);
 	}
 	return nuevo_config;
 }
 
 void terminar_programa(int conexion, t_log* logger, t_config* config)
 {
-	// Finalizo conexion, log y configuracion
-	liberar_conexion(conexion);
+	cerrar_conexion(conexion);
 	log_destroy(logger);
 	config_destroy(config);
 }

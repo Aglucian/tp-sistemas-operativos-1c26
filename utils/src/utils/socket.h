@@ -85,13 +85,13 @@ typedef struct{
     t_handler handler;
 } parametros_conexion;
 
-typedef struct{
-    int* socket_cliente;
-    t_log* logger;
-    t_handler handler;
+typedef struct {
+    int*    socket_cliente;
+    t_log*  logger;
+    void    (*handler)(int cod_op, int socket, t_log* logger);  // deprecado
 } parametros_atender;
 
-// codigos de operación
+// Deprecado — los modulos deben migrar a usar los opcodes del protocolo nuevo
 typedef enum {
     //entre kernel memory y cpu
     OPCODE_HANDSHAKE_KS = 0x0001,
