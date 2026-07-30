@@ -71,4 +71,5 @@ extern pthread_mutex_t mutex_huecos;
 extern pthread_mutex_t mutex_procesos;
 extern pthread_mutex_t mutex_comunicacion_swap;
 extern pthread_mutex_t mutex_bitmap_swap;
+extern pthread_mutex_t mutex_operaciones_memoria;
 #endif

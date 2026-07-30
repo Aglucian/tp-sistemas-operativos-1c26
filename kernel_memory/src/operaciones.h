@@ -95,6 +95,7 @@ extern uint32_t cantidad_total_bloques_swap;
 
 void inicializar_bitmap_swap(uint32_t tamano_total_swap, uint32_t tamano_bloque);
 void liberar_bloque_swap(int indice_bloque);
+bool escribir_bloque_en_swap(uint32_t numero_bloque, const void* datos, uint32_t tamanio);
 void* leer_bloque_de_swap(int nro_bloque);
 int buscar_y_ocupar_bloque_libre_en_bitmap();
 void destruir_bitmap_swap();

@@ -1,6 +1,7 @@
 #include "operaciones.h"
 #include "comunicacion.h"
 #include "utils.h"
+#include <commons/string.h>
 
 // ==========================================
 // OPERACIONES DE INSTRUCCIONES
@@ -1200,11 +1201,34 @@ t_resultado_proceso suspender_proceso(int pid) {
             uint32_t bytes_a_leer = (bytes_restantes > tamanio_bloque_swap) ? tamanio_bloque_swap : bytes_restantes;
             
             // Leemos de los Memory Sticks
-            void* buffer_bloque = leer_memoria_global(seg->base + offset, bytes_a_leer);
-            
-            escribir_bloque_en_swap(nro_bloque_libre, buffer_bloque, bytes_a_leer); // TODO
-            
+            void* datos_bloque = leer_memoria_global(seg->base + offset, bytes_a_leer);
+
+            if (datos_bloque == NULL) {
+                return PROCESO_DES_SUSPENDIDO;
+            }
+
+            void* buffer_bloque = calloc(1, tamanio_bloque_swap);
+
+            if (buffer_bloque == NULL) {
+                free(datos_bloque);
+                return PROCESO_DES_SUSPENDIDO;
+            }
+
+            memcpy(buffer_bloque, datos_bloque, bytes_a_leer);
+            free(datos_bloque);
+
+            bool escritura_exitosa = escribir_bloque_en_swap(
+                (uint32_t) nro_bloque_libre,
+                buffer_bloque,
+                tamanio_bloque_swap);
+
             free(buffer_bloque);
+
+            if (!escritura_exitosa) {
+                log_error(logger, "No se pudo escribir el bloque %d en SWAP", nro_bloque_libre);
+                return PROCESO_DES_SUSPENDIDO;
+            }
+
             offset += bytes_a_leer;
             bytes_restantes -= bytes_a_leer;
         }
@@ -1216,7 +1240,6 @@ t_resultado_proceso suspender_proceso(int pid) {
     list_destroy_and_destroy_elements(proceso->contexto->tabla_segmentos, free);
     proceso->contexto->tabla_segmentos = tabla_segmentos_suspendidos;
     
-    notificar_suspension_exitosa_al_scheduler(pid); // TODO
     proceso->suspendido = true;
     return PROCESO_SUSPENDIDO;
 }
@@ -1282,30 +1305,6 @@ void destruir_segmento_suspendido(void* elemento) {
     free(segmento);
 }
 
-void rollback_reservas_desuspension(t_list* reservas) {
-    pthread_mutex_lock(&mutex_huecos);
-
-    for (int i = 0; i < list_size(reservas); i++) {
-        t_reserva_desuspension* reserva = list_get(reservas, i);
-
-        list_add(huecos_libres, reserva->hueco_rollback);
-        reserva->hueco_rollback = NULL;
-    }
-
-    consolidar_huecos_libres();
-    pthread_mutex_unlock(&mutex_huecos);
-
-    for (int i = 0; i < list_size(reservas); i++) {
-        t_reserva_desuspension* reserva = list_get(reservas, i);
-
-        free(reserva->segmento);
-        free(reserva->hueco_rollback);
-        free(reserva);
-    }
-
-    list_destroy(reservas);
-}
-
 void atender_desuspension_proceso(const void* payload, uint32_t payload_size, int socket) {
     uint32_t pid;
 
@@ -1330,156 +1329,112 @@ void atender_desuspension_proceso(const void* payload, uint32_t payload_size, in
 }
 
 t_resultado_proceso des_suspender_proceso(int pid) {
-    t_list* reservas = list_create();
-    t_list* tabla_segmentos_restaurados = list_create();
-
-    if (reservas == NULL || tabla_segmentos_restaurados == NULL) {
-        if (reservas != NULL) {
-            list_destroy(reservas);
-        }
-
-        if (tabla_segmentos_restaurados != NULL) {
-            list_destroy(tabla_segmentos_restaurados);
-        }
-
-        return PROCESO_SUSPENDIDO;
-    }
-
-    pthread_mutex_lock(&mutex_procesos);
-
     t_proceso_memoria* proceso = buscar_proceso_por_pid(pid);
-
-    if (proceso == NULL ||
-        proceso->contexto == NULL ||
-        proceso->contexto->tabla_segmentos == NULL ||
-        !proceso->suspendido) {
-
-        pthread_mutex_unlock(&mutex_procesos);
-        list_destroy(reservas);
-        list_destroy(tabla_segmentos_restaurados);
-        return PROCESO_SUSPENDIDO;
-    }
-
-    t_list* tabla_segmentos_suspendidos =
-        proceso->contexto->tabla_segmentos;
-
-    for (int i = 0; i < list_size(tabla_segmentos_suspendidos); i++) {
-        t_segmento_suspendido* seg_susp =
-            list_get(tabla_segmentos_suspendidos, i);
-        t_reserva_desuspension* reserva =
-            malloc(sizeof(t_reserva_desuspension));
-        t_segmento* nuevo_seg = malloc(sizeof(t_segmento));
-        t_hueco* hueco_rollback = malloc(sizeof(t_hueco));
-
-        if (reserva == NULL || nuevo_seg == NULL || hueco_rollback == NULL) {
-            free(reserva);
-            free(nuevo_seg);
-            free(hueco_rollback);
-            log_error(logger, "No se pudo reservar memoria para desuspender el PID %d", pid);
-            goto rollback;
-        }
-
-        pthread_mutex_lock(&mutex_huecos);
+    
+    // Creamos la nueva tabla de segmentos que volverá a tener t_segmento
+    t_list* tabla_segmentos_restaurados = list_create();
+  
+    // Iteramos sobre la tabla actual (que ahora tiene t_segmento_suspendido)
+    for (int i = 0; i < list_size(proceso->contexto->tabla_segmentos); i++) {
+        t_segmento_suspendido* seg_susp = list_get(proceso->contexto->tabla_segmentos, i);
+        
+        // 1. Buscamos un hueco libre en la Memoria Principal usando Best/Worst Fit
+        // El Scheduler solo debería des-suspender si validó que hay espacio sin compactar
         t_hueco* hueco = seleccionar_hueco(seg_susp->tamanio);
-
-        if (hueco == NULL) {
-            pthread_mutex_unlock(&mutex_huecos);
-            free(reserva);
-            free(nuevo_seg);
-            free(hueco_rollback);
-            log_error(logger, "No hay un hueco para restaurar el segmento %d del PID %d",
-                seg_susp->id_segmento, pid);
-            goto rollback;
-        }
-
+        
+        // 2. Armamos el segmento real para RAM
+        t_segmento* nuevo_seg = malloc(sizeof(t_segmento));
         nuevo_seg->id_segmento = seg_susp->id_segmento;
         nuevo_seg->tamanio = seg_susp->tamanio;
-        nuevo_seg->base = hueco->base;
-
-        hueco_rollback->base = nuevo_seg->base;
-        hueco_rollback->tamanio = nuevo_seg->tamanio;
-
-        actualizar_espacio_hueco(hueco, seg_susp->tamanio);
-        pthread_mutex_unlock(&mutex_huecos);
-
-        reserva->segmento = nuevo_seg;
-        reserva->hueco_rollback = hueco_rollback;
-        list_add(reservas, reserva);
+        nuevo_seg->base = hueco->base; 
+        
+        // TODO: Tenés que actualizar el t_hueco (restarle el tamaño ocupado o borrarlo si se llenó)
+        // actualizar_espacio_hueco(hueco, seg_susp->tamanio); 
 
         uint32_t bytes_restantes = seg_susp->tamanio;
         uint32_t offset = 0;
 
-        for (int b = 0;
-             b < list_size(seg_susp->bloques_swap_asignados) &&
-             bytes_restantes > 0;
-             b++) {
-
-            int nro_bloque =
-                (int)(intptr_t) list_get(seg_susp->bloques_swap_asignados, b);
-            uint32_t bytes_a_leer =
-                bytes_restantes > tamanio_bloque_swap
-                    ? tamanio_bloque_swap
-                    : bytes_restantes;
-            void* buffer_bloque = leer_bloque_de_swap(nro_bloque);
-
-            if (buffer_bloque == NULL) {
-                log_error(logger, "No se pudo leer el bloque %d al desuspender el PID %d",
-                    nro_bloque, pid);
-                goto rollback;
-            }
-
-            bool escritura_exitosa = escribir_memoria_global(
-                nuevo_seg->base + offset,
-                buffer_bloque,
-                bytes_a_leer);
-
+        // 3. Traemos los datos desde SWAP bloque por bloque
+        for (int b = 0; b < list_size(seg_susp->bloques_swap_asignados); b++) {
+            // Recuperamos el número de bloque
+            int nro_bloque = (int)(intptr_t)list_get(seg_susp->bloques_swap_asignados, b);
+            
+            uint32_t bytes_a_leer = (bytes_restantes > tamanio_bloque_swap) ? tamanio_bloque_swap : bytes_restantes;
+            
+            // Leemos del módulo SWAP (Petición de red)
+            void* buffer_bloque = leer_bloque_de_swap(nro_bloque); 
+            
+            // Escribimos en los Memory Sticks (RAM)
+            escribir_memoria_global(nuevo_seg->base + offset, buffer_bloque, bytes_a_leer);
+            
+            // ¡MUY IMPORTANTE! Marcamos el bloque como libre en tu Bitmap
+            liberar_bloque_en_bitmap(nro_bloque);
+            
             free(buffer_bloque);
-
-            if (!escritura_exitosa) {
-                log_error(logger, "No se pudo restaurar el segmento %d del PID %d",
-                    seg_susp->id_segmento, pid);
-                goto rollback;
-            }
-
             offset += bytes_a_leer;
             bytes_restantes -= bytes_a_leer;
         }
+        
+        // Agregamos el segmento ya restaurado a la lista nueva
+        list_add(tabla_segmentos_restaurados, nuevo_seg);
 
-        if (bytes_restantes != 0) {
-            log_error(logger, "Faltan bloques SWAP para restaurar el segmento %d del PID %d",
-                seg_susp->id_segmento, pid);
-            goto rollback;
-        }
+        // Limpiamos la basura administrativa del segmento suspendido
+        list_destroy(seg_susp->bloques_swap_asignados);
+        free(seg_susp);
     }
-
-    for (int i = 0; i < list_size(reservas); i++) {
-        t_reserva_desuspension* reserva = list_get(reservas, i);
-
-        list_add(tabla_segmentos_restaurados, reserva->segmento);
-        free(reserva->hueco_rollback);
-        free(reserva);
-    }
-    list_destroy(reservas);
-
-    for (int i = 0; i < list_size(tabla_segmentos_suspendidos); i++) {
-        liberar_bloques_swap_segmento(
-            list_get(tabla_segmentos_suspendidos, i));
-    }
-
-    list_destroy_and_destroy_elements(
-        tabla_segmentos_suspendidos,
-        destruir_segmento_suspendido);
+    
+    // Destruimos la tabla vieja y la pisamos con la restaurada
+    list_destroy(proceso->contexto->tabla_segmentos);
     proceso->contexto->tabla_segmentos = tabla_segmentos_restaurados;
+    
     proceso->suspendido = false;
-
-    pthread_mutex_unlock(&mutex_procesos);
     return PROCESO_DES_SUSPENDIDO;
+}
 
-rollback:
-    rollback_reservas_desuspension(reservas);
-    list_destroy(tabla_segmentos_restaurados);
-    pthread_mutex_unlock(&mutex_procesos);
-    return PROCESO_SUSPENDIDO;
+bool escribir_bloque_en_swap(
+    uint32_t numero_bloque,
+    const void* datos,
+    uint32_t tamanio
+) {
+    if (datos == NULL ||
+        tamanio == 0 ||
+        tamanio != tamanio_bloque_swap ||
+        tamanio > UINT32_MAX - sizeof(t_swap_escribir)) {
+
+        return false;
+    }
+
+    uint32_t payload_size = sizeof(t_swap_escribir) + tamanio;
+    t_swap_escribir* payload = malloc(payload_size);
+
+    if (payload == NULL) {
+        return false;
+    }
+
+    payload->numero_bloque = numero_bloque;
+    payload->tamanio = tamanio;
+    memcpy(payload->datos, datos, tamanio);
+
+    t_header header = {
+        .opcode = OPCODE_SWAP_WRITE,
+        .payload_size = payload_size
+    };
+    t_header respuesta;
+
+    pthread_mutex_lock(&mutex_comunicacion_swap);
+
+    bool respuesta_valida =
+        swap_conexion_fd >= 0 &&
+        enviar_todo(swap_conexion_fd, &header, sizeof(header)) &&
+        enviar_todo(swap_conexion_fd, payload, payload_size) &&
+        recibir_todo(swap_conexion_fd, &respuesta, sizeof(respuesta)) &&
+        respuesta.opcode == OPCODE_ACK &&
+        respuesta.payload_size == 0;
+
+    pthread_mutex_unlock(&mutex_comunicacion_swap);
+    free(payload);
+
+    return respuesta_valida;
 }
 
 void* leer_bloque_de_swap(int nro_bloque) {

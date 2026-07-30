@@ -23,6 +23,7 @@ pthread_mutex_t mutex_huecos;
 pthread_mutex_t mutex_procesos;
 pthread_mutex_t mutex_comunicacion_swap;
 pthread_mutex_t mutex_bitmap_swap;
+pthread_mutex_t mutex_operaciones_memoria;
 
 
 
@@ -57,4 +58,5 @@ void inicializar_estructuras_kernel_memory() {
     pthread_mutex_init(&mutex_procesos, NULL);
     pthread_mutex_init(&mutex_comunicacion_swap, NULL);
     pthread_mutex_init(&mutex_bitmap_swap, NULL);
+    pthread_mutex_init(&mutex_operaciones_memoria, NULL);
 }

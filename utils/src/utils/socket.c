@@ -105,10 +105,10 @@ void* esperar_cliente(void* parametros)
 	parametros_conexion* argumentos = (parametros_conexion*) parametros;
 	int socket_servidor = argumentos->socket_servidor;
 	char* tipo_conexion = argumentos->tipo_conexion;
-	parametros->handler = argumentos->handler;
+	t_handler handler = argumentos->handler;
 	 
 	t_log* logger = argumentos->logger;
-	free(parametros);
+	free(argumentos);
 
 	log_info(logger, "esperar_cliente");
 	
@@ -116,15 +116,30 @@ void* esperar_cliente(void* parametros)
 	while (1) {
         pthread_t thread;
         int *socket_cliente = malloc(sizeof(int));
+
+        if (socket_cliente == NULL) {
+            log_error(logger, "No se pudo reservar memoria para el socket cliente");
+            continue;
+        }
+
         *socket_cliente = accept(socket_servidor, NULL, NULL);
 		log_info(logger, "Se recibio conexion de %s", tipo_conexion);
 		handshake_server(*socket_cliente, logger);
 
-        parametros_atender* parametros = malloc(sizeof(parametros_atender));
-        parametros->socket_cliente = socket_cliente;
-        parametros->logger = logger;
+        parametros_atender* parametros_cliente = malloc(sizeof(parametros_atender));
 
-		pthread_create(&thread, NULL, (void*) atender_cliente, (void*)parametros);
+        if (parametros_cliente == NULL) {
+            log_error(logger, "No se pudo reservar memoria para atender al cliente");
+            close(*socket_cliente);
+            free(socket_cliente);
+            continue;
+        }
+
+        parametros_cliente->socket_cliente = socket_cliente;
+        parametros_cliente->logger = logger;
+        parametros_cliente->handler = handler;
+
+		pthread_create(&thread, NULL, (void*) atender_cliente, (void*)parametros_cliente);
 		pthread_detach(thread);
     }
 	pthread_exit (NULL);
