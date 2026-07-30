@@ -15,9 +15,14 @@
 #include <sys/socket.h>
 #include <netdb.h>
 #include <unistd.h>
-#include <utils/comunicacion_utils.h>
+#include <commons/collections/list.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <commons/bitarray.h>
 
 int inicializarPuerto(char* puerto);
 int escucharPuerto(int puerto);
 
-#endif /* UTILIDADES_H_ */
+
+
