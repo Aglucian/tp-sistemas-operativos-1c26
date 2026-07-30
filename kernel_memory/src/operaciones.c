@@ -3,6 +3,10 @@
 #include "utils.h"
 #include <commons/string.h>
 
+t_bitarray* bitmap_swap = NULL;
+void* bitmap_buffer = NULL;
+uint32_t cantidad_total_bloques_swap = 0;
+
 // ==========================================
 // OPERACIONES DE INSTRUCCIONES
 // ==========================================
