@@ -46,9 +46,11 @@ log_info(logger, "Conexión creada con Kernel Memory");
         log_error(logger, "No se pudo conectar a Kernel Memory");
         exit(EXIT_FAILURE);
     }
-handshake_cliente(conexion_kernel_memory, logger);
 int32_t tamano_memory_stick = tamano_memoria;
-send(conexion_kernel_memory, &tamano_memory_stick, sizeof(int32_t), 0);
+if (!enviar_todo(conexion_kernel_memory, &tamano_memory_stick, sizeof(tamano_memory_stick))) {
+    log_error(logger, "No se pudo informar el tamanio a Kernel Memory");
+    exit(EXIT_FAILURE);
+}
 log_info(logger, "## Conectado a Kernel Memory");
 log_info(logger, "Tamanio informado a Kernel Memory: %d bytes", tamano_memoria);
 
@@ -60,8 +62,20 @@ args_kernel_memory->memoria_principal = memoria_principal;
 args_kernel_memory->config = &config_memory_stick;
 args_kernel_memory->tamano_memoria = tamano_memoria;
 args_kernel_memory->mutex_memoria = &mutex_memoria;
-pthread_create(&hilo_kernel_memory, NULL, (void*) atender_kernel_memory, (void*)args_kernel_memory);
-pthread_detach(hilo_kernel_memory);
+int resultado_hilo_kernel_memory = pthread_create(
+    &hilo_kernel_memory,
+    NULL,
+    (void*) atender_kernel_memory,
+    (void*) args_kernel_memory
+);
+if (resultado_hilo_kernel_memory == 0) {
+    pthread_detach(hilo_kernel_memory);
+} else {
+    log_error(logger, "No se pudo crear el hilo para atender Kernel Memory");
+    free(args_kernel_memory);
+    close(conexion_kernel_memory);
+    exit(EXIT_FAILURE);
+}
 
 // escuchar conexiones de CPUs -- rol servidor
 char* puerto_escucha = config_memory_stick.puerto_escucha;

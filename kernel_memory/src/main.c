@@ -48,6 +48,12 @@ void* servidor_memory_stick(void* arg){
     while(1) {
         // Reservamos memoria para el socket del cliente.
         int* socket_cliente = malloc(sizeof(int));
+
+        if (socket_cliente == NULL) {
+            log_error(logger, "No se pudo reservar el argumento para atender Memory Stick");
+            continue;
+        }
+
         *socket_cliente = escucharPuerto(kernel_memory_stick_fd);
         
         if (*socket_cliente == -1){
@@ -56,8 +62,20 @@ void* servidor_memory_stick(void* arg){
         } else {
             log_info(logger, "Nuevo Memory Stick conectado");
             pthread_t hilo_cliente;
-            pthread_create(&hilo_cliente, NULL, atender_cliente_memory_stick, (void*) socket_cliente);
-            pthread_detach(hilo_cliente);
+            int resultado_hilo = pthread_create(
+                &hilo_cliente,
+                NULL,
+                atender_cliente_memory_stick,
+                (void*) socket_cliente
+            );
+
+            if (resultado_hilo == 0) {
+                pthread_detach(hilo_cliente);
+            } else {
+                log_error(logger, "No se pudo crear el hilo para atender Memory Stick");
+                close(*socket_cliente);
+                free(socket_cliente);
+            }
         }
     }
     return NULL;

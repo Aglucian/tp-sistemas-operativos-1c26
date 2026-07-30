@@ -84,7 +84,12 @@ typedef enum {
     // entre kernel memory y memory stick
     OPCODE_KM_MS_READ = 0x0501,
     OPCODE_KM_MS_READ_RSP = 0x0502,
-    OPCODE_KM_MS_WRITE = 0x0503
+    OPCODE_KM_MS_WRITE = 0x0503,
+    // entre kernel memory y cpu
+    OPCODE_MS_WRITE = 0x0403,
+    OPCODE_MS_READ_RSP = 0x0402,
+    OPCODE_MS_READ = 0x0401,
+
 } op_code;
 
 int crear_servidor(char*, t_log*);

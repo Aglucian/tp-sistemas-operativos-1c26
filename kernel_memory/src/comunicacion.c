@@ -4,6 +4,7 @@
 #define MAX_PAYLOAD_SIZE (64U * 1024U * 1024U)
 
 int kernel_scheduler_conexion_fd;
+static pthread_mutex_t mutex_registro_memory_stick = PTHREAD_MUTEX_INITIALIZER;
 
 void* atender_hilo_kernel_scheduler(void* arg){
     int kernel_scheduler_fd = inicializarPuerto(config_kernel_memory.puerto_kernel_scheduler);
@@ -223,7 +224,7 @@ bool atender_peticion_cpu(uint32_t cod_op,const void* payload,uint32_t payload_s
             return atender_guardado_contexto(socket_actual, payload, payload_size);
 
         default:
-            log_warning(logger, "CPU envió un opcode desconocido: %d", cod_op);
+            log_error(logger, "CPU envió un opcode desconocido: %d", cod_op);
             return false;
     }
 }
@@ -273,6 +274,7 @@ void registrar_memory_stick(int socket, uint32_t tamanio) {
 
     pthread_mutex_init(&memory_stick->mutex_socket,NULL);
 
+    pthread_mutex_lock(&mutex_registro_memory_stick);
     pthread_mutex_lock(&mutex_memory_sticks);
 
     memory_stick->base_global = tamanio_memoria_total;
@@ -284,6 +286,7 @@ void registrar_memory_stick(int socket, uint32_t tamanio) {
     pthread_mutex_unlock(&mutex_memory_sticks);
 
     agregar_hueco_libre(memory_stick->base_global, memory_stick->tamanio);
+    pthread_mutex_unlock(&mutex_registro_memory_stick);
 
     notificar_memoria_disponible_al_scheduler();
 }

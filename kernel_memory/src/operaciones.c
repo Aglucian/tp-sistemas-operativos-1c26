@@ -90,7 +90,7 @@ t_proceso_memoria* crear_proceso_memoria(int pid, const char* path_relativo) {
 bool registrar_proceso(int pid, const char* path_relativo) {
     
     if (existe_proceso(pid)) {
-        log_warning(logger,  "Ya existe un proceso con PID %d",pid);
+        log_error(logger,  "Ya existe un proceso con PID %d",pid);
         return false;
     }
 
@@ -1353,11 +1353,23 @@ void atender_finalizacion_proceso(const void* payload, uint32_t payload_size, in
 }
 
 void finalizar_proceso_memoria(int pid) {
-    // 1. Buscamos la súper-estructura del proceso
-    t_proceso_memoria* proceso = buscar_proceso_por_pid(pid);
+    t_proceso_memoria* proceso = NULL;
+
+    pthread_mutex_lock(&mutex_procesos);
+
+    for (int i = 0; i < list_size(procesos); i++) {
+        t_proceso_memoria* proceso_actual = list_get(procesos, i);
+
+        if (proceso_actual->pid == pid) {
+            proceso = list_remove(procesos, i);
+            break;
+        }
+    }
+
+    pthread_mutex_unlock(&mutex_procesos);
     
     if (proceso == NULL) {
-        log_warning(logger, "Se intentó finalizar el proceso %d, pero no existe en memoria.", pid);
+        log_error(logger, "Se intentó finalizar el proceso %d, pero no existe en memoria.", pid);
         return;
     }
 
@@ -1375,49 +1387,41 @@ void finalizar_proceso_memoria(int pid) {
         free(proceso->path_instrucciones);
     }
 
-    // 5. ¡Paso Clave! Remover el proceso de tu diccionario/lista global
-    // TODO: Si usas diccionario -> dictionary_remove(tu_diccionario, string_itoa(pid));
-    // TODO: Si usas lista -> list_remove_by_condition(...)
-
-    // 6. Finalmente, liberamos la estructura principal
+    // 5. Finalmente, liberamos la estructura principal
     free(proceso);
 
     log_info(logger, "Estructuras y memoria del proceso %d liberadas correctamente.", pid);
 }
 
 void liberar_segmentos_proceso(t_proceso_memoria* proceso) {
-    if (proceso->contexto == NULL || proceso->contexto->tabla_segmentos == NULL) {
-        return; // Me fijo si tiene algo
+    if (proceso->contexto == NULL) {
+        return;
     }
 
-    int cant_segmentos = list_size(proceso->contexto->tabla_segmentos);
-    
-    if (proceso->suspendido) { // TODO: Reemplazar por tu bandera real
-        // LIMPIEZA DE SWAP
-        for (int i = 0; i < cant_segmentos; i++) {
-            t_segmento_suspendido* seg_susp = list_get(proceso->contexto->tabla_segmentos, i);
-            
-            for (int b = 0; b < list_size(seg_susp->bloques_swap_asignados); b++) {
-                int nro_bloque = (int)(intptr_t)list_get(seg_susp->bloques_swap_asignados, b);
-                liberar_bloque_en_bitmap(nro_bloque);
+    if (proceso->contexto->tabla_segmentos != NULL) {
+        int cant_segmentos = list_size(proceso->contexto->tabla_segmentos);
+
+        if (proceso->suspendido) {
+            for (int i = 0; i < cant_segmentos; i++) {
+                t_segmento_suspendido* seg_susp = list_get(proceso->contexto->tabla_segmentos, i);
+
+                for (int b = 0; b < list_size(seg_susp->bloques_swap_asignados); b++) {
+                    int nro_bloque = (int)(intptr_t)list_get(seg_susp->bloques_swap_asignados, b);
+                    liberar_bloque_en_bitmap(nro_bloque);
+                }
+                list_destroy(seg_susp->bloques_swap_asignados);
             }
-            list_destroy(seg_susp->bloques_swap_asignados);
+        } else {
+            for (int i = 0; i < cant_segmentos; i++) {
+                t_segmento* seg = list_get(proceso->contexto->tabla_segmentos, i);
+                liberar_segmento_fisico(seg);
+            }
         }
-    } else { 
-        // LIMPIEZA DE RAM (Memoria Física)
-        for (int i = 0; i < cant_segmentos; i++) {
-            t_segmento* seg = list_get(proceso->contexto->tabla_segmentos, i);
-            liberar_segmento_fisico(seg);
-        }
+
+        list_destroy_and_destroy_elements(proceso->contexto->tabla_segmentos, free);
     }
     
-    // Destruimos la lista principal y hacemos free() de los punteros internos
-    list_destroy_and_destroy_elements(proceso->contexto->tabla_segmentos, free);
-    
-    // Liberamos la estructura del contexto
     free(proceso->contexto);
-    
-    // Lo seteamos en NULL por seguridad
     proceso->contexto = NULL; 
 }
 
@@ -1462,15 +1466,24 @@ void consolidar_huecos_libres() {
 }
 
 void liberar_segmento_fisico(t_segmento* seg) {
-    
+    if (seg == NULL) {
+        return;
+    }
+
     t_hueco* nuevo_hueco = malloc(sizeof(t_hueco));
+
+    if (nuevo_hueco == NULL) {
+        log_error(logger, "No se pudo reservar el hueco del segmento liberado");
+        return;
+    }
     
     nuevo_hueco->base = seg->base;
     nuevo_hueco->tamanio = seg->tamanio;
     
+    pthread_mutex_lock(&mutex_huecos);
     list_add(huecos_libres, nuevo_hueco);
-    
     consolidar_huecos_libres();
+    pthread_mutex_unlock(&mutex_huecos);
 }
 
 // ---- FIN DE FINALIZACION DE PROCESOS ----
