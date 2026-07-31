@@ -7,6 +7,6 @@
 // Prototipos de funciones de hilos UNICAS conexiones
 void* servidor_memory_stick(void* arg);
 void* servidor_cpu(void* arg);
-
+void destruir_memory_stick(void* elemento);
 
 #endif

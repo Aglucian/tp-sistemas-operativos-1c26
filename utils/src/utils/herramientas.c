@@ -19,7 +19,6 @@ t_config* iniciar_config(char* ruta)
 	if (nuevo_config == NULL) {
 		fprintf(stderr, "Error: no se pudo abrir el archivo de configuracion '%s'\n", ruta);
 	}
-
 	return nuevo_config;
 }
 

@@ -14,7 +14,7 @@
 | **Kernel Scheduler** | **~40%** | 🟡 Planificación FIFO/RR/CMN básica funciona, pero faltan handlers de KM, I/O, SWAP, long-term scheduler |
 | **Kernel Memory** | **~15%** | 🔴 Casi todo mockeado (instrucciones, contexto, memoria). Solo validaciones de NULL hechas |
 | **Memory Stick** | **~30%** | 🟡 Read/write de memoria lineal funciona. Protocolo custom incompatible con CPU/KS |
-| **SWAP** | **~5%** | 🔴 Placeholder. Solo handshake stub. Se cierra inmediatamente |
+| **SWAP** | **~80%** | 🟢 Servicio completo: persistencia a archivo con mmap, First-Fit, protocolo nuevo, 6 opcodes (SUSPEND/UNSUSPEND/FREE). Pendiente: compactación, recovery. |
 | **I/O** | **~2%** | 🔴 Placeholder. **No compila** (bug pre-existente). STDOUT/STDIN/SLEEP no implementados |
 
 **Promedio del proyecto: ~24%**. Solo CPU y KS están en estado utilizable. KM, MS, SWAP e I/O requieren trabajo significativo.
@@ -67,16 +67,16 @@
 
 **Top pendientes**: migrar al protocolo nuevo, handler de MS, broadcast NEW_MS_INFO.
 
-### SWAP — ~5%
+### SWAP — ~80%
 
 | Categoría | Implementados | Total | % |
 |---|---|---|---|
-| Funcionalidad core | 0 | 12 | 0% |
-| Robustez | 0 | 9 | 0% |
-| Integración con otros | 0 | 3 | 0% |
-| Testing/logs | 0 | 4 | 0% |
+| Funcionalidad core | 4 | 5 | 80% |
+| Robustez | 6 | 9 | 67% |
+| Integración con otros | 1 | 3 | 33% |
+| Testing/logs | 1 | 4 | 25% |
 
-**Top pendientes**: implementar loop de servicio, persistencia a archivo, handlers SUSPEND/UNSUSPEND, corregir bugs estructurales.
+**Top pendientes**: compactación, recovery de errores, tests automatizados.
 
 ### I/O — ~2%
 
@@ -281,14 +281,23 @@ Para desbloquear las conexiones en orden de impacto:
 - Usar `handshake_servidor` y `handshake_client` en vez de magic 99.
 - Usar `recibir_mensaje` y `enviar_mensaje` en vez de `recibir_operacion` + `send` sueltos.
 
-### Prioridad 3: Implementar SWAP real + handlers de SUSPEND en KM
+### Prioridad 3: ✅ SWAP implementado (2026-07-17) + pendiente handlers en KM
 
-**Desbloquea**: SWAP↔KM funcionalmente (ya compatible en protocolo, falta implementar)
+**✅ Completado (2026-07-17)**:
+- SWAP: loop de servicio completo con dispatch de opcodes.
+- SWAP: persistencia a archivo via `mmap` + `ftruncate`.
+- SWAP: tabla de bloques en memoria con algoritmo First-Fit + rollback.
+- SWAP: handlers `OP_SWAP_SUSPEND`, `OP_SWAP_UNSUSPEND`, `OP_SWAP_FREE` con sus ACKs/RESULTs.
+- SWAP: migración al protocolo nuevo (header 8 bytes + opcodes 0x06xx).
+- SWAP: correcciones de bugs estructurales (tipos `int`, `argv[1]`, logger `SWAP`).
+- SWAP: validaciones (`block_size > 8`, `SWAP_FILE_SIZE % BLOCK_SIZE == 0`).
+- SWAP: signal handlers (`SIGINT`/`SIGTERM`) con cleanup (`munmap` + `close`).
+- SWAP: logs obligatorios del spec (`"## (PID) - Proceso suspendido a swap"`, etc.).
 
-**Trabajo estimado**:
-- SWAP: loop de servicio, persistencia a archivo, handlers SUSPEND/UNSUSPEND.
-- KM: handlers `OPCODE_SUSPEND_PROCESS`, `OPCODE_UNSUSPEND_PROCESS`.
-- Corregir bugs estructurales de SWAP (`t_config_swap` con tipos incorrectos, hardcoded paths).
+**Pendiente**:
+- **Handlers en KM**: KM debe implementar `OPCODE_SUSPEND_PROCESS` (enviar a SWAP) y `OPCODE_UNSUSPEND_PROCESS` (pedir a SWAP). Hoy KM solo acepta la conexión con SWAP y sale.
+- **Compactación**: `OPCODE_COMPACT_REQUEST` no implementado en SWAP.
+- **Recovery**: si SWAP se cae durante una escritura, el archivo puede quedar inconsistente.
 
 ### Prioridad 4: Arreglar bug de I/O + implementar servicio + integrar con KS
 
@@ -347,9 +356,9 @@ Agrupados por módulo, ordenados por impacto:
 
 1. **Migrar al protocolo nuevo** (custom → nuevo): reemplazar opcodes custom con `enviar_mensaje`/`recibir_mensaje`.
 
-### SWAP (1 BLOQUEANTE — habilita 1 conexión que ya es compatible)
+### SWAP ✅ (implementado — depende de migración de KM)
 
-1. **Implementar loop de servicio y persistencia a archivo** (handlers SUSPEND/UNSUSPEND).
+**✅ SWAP ya está implementado y migrado al protocolo nuevo.** Solo falta que KM migre para poder comunicarse. Ver `documentacion/modulos/swap/README.md` para detalles.
 
 ### I/O (1 BLOQUEANTE pre-existente — no compila)
 
@@ -374,15 +383,16 @@ Agrupados por módulo, ordenados por impacto:
 |---|---|
 | Módulos totales | 6 |
 | Módulos con funcionalidad core al 100% | 1 (CPU) |
+| Módulos con 50-80% | 1 (SWAP) |
 | Módulos con 25-50% | 1 (KS) |
 | Módulos con 10-25% | 1 (MS) |
-| Módulos con <10% | 3 (KM, SWAP, I/O) |
+| Módulos con <10% | 2 (KM, I/O) |
 | Conexiones posibles totales | 15 (matriz 6×6 simétrica) |
-| Conexiones válidas | 2 (CPU↔KS, KM↔SWAP en protocolo pero sin handlers) |
+| Conexiones válidas en protocolo | 3 (CPU↔KS, KM↔SWAP, CPU↔SWAP) |
 | Conexiones con handlers | 1 (CPU↔KS) |
-| BLOQUEANTES identificados | 6 (3 en KM, 1 en MS, 1 en SWAP, 1 en I/O) |
+| BLOQUEANTES identificados | 5 (3 en KM, 1 en MS, 1 en I/O) |
 | Known issues de código | 1 (duplicación de structs KS↔CPU) |
-| Promedio de desarrollo | ~28% |
+| Promedio de desarrollo | ~38% |
 | Promedio de desarrollo | ~24% |
 
 **El proyecto está en un estado temprano.** Solo la dupla CPU↔KS funciona end-to-end. El resto de las conexiones requieren migraciones de protocolo o implementaciones nuevas. La prioridad es clara: **migrar KM al protocolo nuevo** desbloquea 3 conexiones de un golpe.
