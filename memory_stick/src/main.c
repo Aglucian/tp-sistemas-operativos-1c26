@@ -7,8 +7,8 @@ saludar("memory_stick");
 
 // valido parametros
 // ./bin/memory_stick [Archivo Config] [Tamaño]
-if (argc < 3) {
-    fprintf(stderr, "Faltan parámetros. Uso: %s [Config] [Tamaño]\n", argv[0]);
+if (argc != 3) {
+    fprintf(stderr, "Uso: %s [Config] [Tamaño]\n", argv[0]);
     return EXIT_FAILURE;
 }
 
@@ -122,7 +122,7 @@ while (1) {
         args->socket_cliente = *socket_cpu;
         args->logger = logger;
         args->memoria_principal = memoria_principal;
-        args->id_cpu = -1;
+        args->id_cpu[0] = '\0';
         args->config = &config_memory_stick;
         args->tamano_memoria = tamano_memoria;
         args->mutex_memoria = &mutex_memoria;

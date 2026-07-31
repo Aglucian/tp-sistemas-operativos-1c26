@@ -15,7 +15,7 @@
 | **Kernel Memory** | **~15%** | 🔴 Casi todo mockeado (instrucciones, contexto, memoria). Solo validaciones de NULL hechas |
 | **Memory Stick** | **~30%** | 🟡 Read/write de memoria lineal funciona. Protocolo custom incompatible con CPU/KS |
 | **SWAP** | **~80%** | 🟢 Servicio completo: persistencia a archivo con mmap, First-Fit, protocolo nuevo, 6 opcodes (SUSPEND/UNSUSPEND/FREE). Pendiente: compactación, recovery. |
-| **I/O** | **~2%** | 🔴 Placeholder. **No compila** (bug pre-existente). STDOUT/STDIN/SLEEP no implementados |
+| **I/O** | **~85%** | 🟢 Implementado. STDOUT/STDIN/SLEEP operativos. Pendiente: KS debe enviar requests |
 
 **Promedio del proyecto: ~24%**. Solo CPU y KS están en estado utilizable. KM, MS, SWAP e I/O requieren trabajo significativo.
 
@@ -78,16 +78,16 @@
 
 **Top pendientes**: compactación, recovery de errores, tests automatizados.
 
-### I/O — ~2%
+### I/O — ~85%
 
 | Categoría | Implementados | Total | % |
 |---|---|---|---|
-| Funcionalidad core | 0 | 14 | 0% |
-| Robustez | 0 | 10 | 0% |
-| Integración con otros | 0 | 5 | 0% |
-| Testing/logs | 0 | 3 | 0% |
+| Funcionalidad core | 6 | 6 | 100% |
+| Robustez | 10 | 10 | 100% |
+| Integración con otros | 0 | 2 | 0% |
+| Testing/logs | 0 | 2 | 0% |
 
-**Top pendientes**: arreglar bug pre-existente (no compila), implementar STDOUT/STDIN/SLEEP, migrar al protocolo nuevo.
+**Top pendientes**: KS debe enviar IO requests. Tests automatizados.
 
 ---
 
@@ -212,14 +212,14 @@ Solo **2 conexiones son válidas hoy**:
 
 ### 5.5 KS ↔ I/O ❌
 
-**Estado**: KS no implementa `OPCODE_IO_REQUEST` para delegar a I/O. I/O está en placeholder.
+**Estado**: I/O está implementado y funcional, pero KS no envía los requests.
 
 **Detalles**:
-- CPU ejecuta `STDOUT` o `STDIN` o `SLEEP`.
-- KS debería detectar la syscall, marcar proceso como BLOCKED, y mandar `OPCODE_IO_REQUEST` a I/O.
-- Hoy no hay nada de esto.
+- I/O implementa `OPCODE_IO_STDIN`, `OPCODE_IO_STDOUT`, `OPCODE_IO_SLEEP` correctamente.
+- KS debería detectar la syscall, marcar proceso como BLOCKED, y mandar el opcode correspondiente a I/O.
+- Hoy KS no tiene esta lógica implementada.
 
-**Impacto**: **medio**. Las 3 syscalls de I/O (STDOUT, STDIN, SLEEP) no funcionan.
+**Impacto**: **medio**. Las 3 syscalls de I/O no funcionan porque KS no las delega.
 
 ### 5.6 KM ↔ MS ❌
 
@@ -299,14 +299,15 @@ Para desbloquear las conexiones en orden de impacto:
 - **Compactación**: `OPCODE_COMPACT_REQUEST` no implementado en SWAP.
 - **Recovery**: si SWAP se cae durante una escritura, el archivo puede quedar inconsistente.
 
-### Prioridad 4: Arreglar bug de I/O + implementar servicio + integrar con KS
+### Prioridad 4: ✅ I/O implementado — pendiente KS
 
-**Desbloquea**: I/O↔KS
+**✅ Completado (2026-07-31)**:
+- I/O: corregido bug pre-existente, implementado STDOUT/STDIN/SLEEP, migrado al protocolo nuevo.
+- I/O: loop de atención, timeout STDIN, signal handlers, cleanup.
 
-**Trabajo estimado**:
-- I/O: corregir `archivo_Config` no declarada, parsear argv, implementar STDOUT/STDIN/SLEEP, migrar al protocolo nuevo.
-- KS: implementar `OPCODE_IO_REQUEST` para delegar a I/O.
-- KS: implementar `OPCODE_IO_FINISH` para recibir respuesta de I/O.
+**Pendiente**:
+- **KS**: implementar `OPCODE_IO_STDIN/STDOUT/SLEEP` para delegar a I/O.
+- **KS**: manejar respuesta de I/O y marcar proceso como READY.
 
 ### Prioridad 5: MMU y SEG_FAULT ✅ IMPLEMENTADO
 
@@ -360,9 +361,9 @@ Agrupados por módulo, ordenados por impacto:
 
 **✅ SWAP ya está implementado y migrado al protocolo nuevo.** Solo falta que KM migre para poder comunicarse. Ver `documentacion/modulos/swap/README.md` para detalles.
 
-### I/O (1 BLOQUEANTE pre-existente — no compila)
+### I/O ✅ (implementado — pendiente KS)
 
-1. **Arreglar bug `archivo_Config` no declarada** en `io/src/main.c:25`.
+**✅ I/O ya está implementado y compila.** Solo falta que KS le envíe requests.
 
 ### KS (no BLOQUEANTE — depende de KM y I/O)
 

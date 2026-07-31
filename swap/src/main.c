@@ -73,7 +73,11 @@ int main(int argc, char* argv[])
     log_info(logger, "Conectado a KM en %s:%s (FD=%d)",
              g_config_swap.ip_kernel_memory, g_config_swap.puerto_kernel_memory, socket_km);
 
-    if (handshake_client(socket_km, OP_HANDSHAKE_SWAP, NULL, 0, logger) != 0) {
+    t_swap_identificacion ident = {
+        .block_size = g_config_swap.block_size,
+        .swap_size = g_config_swap.swap_file_size
+    };
+    if (handshake_client(socket_km, OP_HANDSHAKE_SWAP, &ident, sizeof(ident), logger) != 0) {
         log_error(logger, "Handshake con KM fallo");
         cerrar_conexion(socket_km);
         swap_destruir(g_swap_state);

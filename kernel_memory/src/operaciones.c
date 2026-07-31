@@ -2,6 +2,7 @@
 #include "comunicacion.h"
 #include "utils.h"
 #include <commons/string.h>
+#include <limits.h>
 
 t_bitarray* bitmap_swap = NULL;
 void* bitmap_buffer = NULL;
@@ -151,23 +152,30 @@ bool registrar_proceso(int pid, const char* path_relativo) {
 }
 
 bool existe_proceso(int pid) {
-    bool coincide_pid(void* elemento) {
-        t_proceso_memoria* proceso =
-            (t_proceso_memoria*) elemento;
+    bool existe = false;
 
-        return proceso->pid == pid;
-    }
-
+    // Bloqueamos mutex
     pthread_mutex_lock(&mutex_procesos);
 
-    bool existe =  list_any_satisfy(procesos, coincide_pid);
-
+    int cant_procesos = list_size(procesos);
+    
+    // Iteramos a mano
+    for (int i = 0; i < cant_procesos; i++) {
+        t_proceso_memoria* proceso = list_get(procesos, i);
+        
+        if (proceso->pid == pid) {
+            existe = true;
+            break;
+        }
+    }
+    // Desbloqueamos mutex
     pthread_mutex_unlock(&mutex_procesos);
 
     return existe;
 }
 
 void atender_creacion_proceso(const void* payload, uint32_t payload_size, int socket) {
+    (void) socket;
     uint32_t pid;
     uint32_t prioridad;
     uint32_t path_length;
@@ -217,7 +225,7 @@ void atender_creacion_proceso(const void* payload, uint32_t payload_size, int so
     (void) prioridad;
 
     if (proceso_registrado &&
-        !enviar_mensaje(socket, OPCODE_ACK, NULL, 0)) {
+        !enviar_al_scheduler(OPCODE_ACK, NULL, 0)) {
         log_error(logger, "No se pudo confirmar la creación del proceso PID %u", pid);
     }
 }
@@ -332,6 +340,7 @@ uint32_t obtener_espacio_libre_total(void) {
 }
 
 void atender_creacion_segmento(const void* payload, uint32_t payload_size, int socket) {
+    (void) socket;
     int32_t pid;
     int32_t id_segmento;
     uint32_t tamanio;
@@ -353,7 +362,7 @@ void atender_creacion_segmento(const void* payload, uint32_t payload_size, int s
     t_resultado_segmento resultado = crear_segmento(pid, id_segmento, tamanio);
 
     if (resultado == SEGMENTO_CREADO) {
-        if (!enviar_mensaje(socket, OPCODE_ACK, NULL, 0)) {
+        if (!enviar_al_scheduler(OPCODE_ACK, NULL, 0)) {
             log_error(logger, "No se pudo confirmar la creación del segmento %d", id_segmento);
         }
         return;
@@ -366,8 +375,7 @@ void atender_creacion_segmento(const void* payload, uint32_t payload_size, int s
             .tamanio = tamanio
         };
 
-        if (!enviar_mensaje(
-                socket,
+        if (!enviar_al_scheduler(
                 OPCODE_COMPACT_REQUIRED,
                 &respuesta,
                 sizeof(respuesta))) {
@@ -557,6 +565,10 @@ t_list* obtener_todos_los_segmentos(void) {
 
     for (int i = 0; i < list_size(procesos); i++) {
         t_proceso_memoria* proceso = list_get(procesos, i);
+
+        if (proceso->suspendido) {
+            continue;
+        }
 
         list_add_all(
             segmentos,
@@ -1028,6 +1040,7 @@ bool traducir_direccion_logica(int pid,uint32_t direccion_logica,uint32_t tamani
 }
 
 void atender_lectura_datos(const void* payload, uint32_t payload_size, int socket) {
+    (void) socket;
     int32_t pid;
     uint32_t direccion_logica;
     uint32_t tamanio;
@@ -1084,8 +1097,7 @@ void atender_lectura_datos(const void* payload, uint32_t payload_size, int socke
     memcpy(respuesta, &tamanio, sizeof(tamanio));
     memcpy((uint8_t*) respuesta + sizeof(tamanio), datos, tamanio);
 
-    if (!enviar_mensaje(
-            socket,
+    if (!enviar_al_scheduler(
             OPCODE_READ_MEMORY_RSP,
             respuesta,
             tamanio_respuesta)) {
@@ -1310,6 +1322,7 @@ void destruir_segmento_suspendido(void* elemento) {
 }
 
 void atender_desuspension_proceso(const void* payload, uint32_t payload_size, int socket) {
+    (void) socket;
     uint32_t pid;
 
     if (payload == NULL || payload_size != sizeof(pid)) {
@@ -1327,7 +1340,7 @@ void atender_desuspension_proceso(const void* payload, uint32_t payload_size, in
             resultado == PROCESO_DES_SUSPENDIDO
     };
 
-    if (!enviar_mensaje(socket,OPCODE_UNSUSPEND_RESULT,&respuesta,sizeof(respuesta))) {
+    if (!enviar_al_scheduler(OPCODE_UNSUSPEND_RESULT,&respuesta,sizeof(respuesta))) {
         log_error(logger,"No se pudo enviar el resultado de desuspensión del proceso %u",pid);
     }
 }
@@ -1337,28 +1350,26 @@ t_resultado_proceso des_suspender_proceso(int pid) {
     
     // Creamos la nueva tabla de segmentos que volverá a tener t_segmento
     t_list* tabla_segmentos_restaurados = list_create();
-  
-    // Iteramos sobre la tabla actual (que ahora tiene t_segmento_suspendido)
+
     for (int i = 0; i < list_size(proceso->contexto->tabla_segmentos); i++) {
         t_segmento_suspendido* seg_susp = list_get(proceso->contexto->tabla_segmentos, i);
         
-        // 1. Buscamos un hueco libre en la Memoria Principal usando Best/Worst Fit
+        // Buscamos un hueco libre en la Memoria Principal usando Best/Worst Fit
         // El Scheduler solo debería des-suspender si validó que hay espacio sin compactar
         t_hueco* hueco = seleccionar_hueco(seg_susp->tamanio);
         
-        // 2. Armamos el segmento real para RAM
+        // Armamos el segmento real para RAM
         t_segmento* nuevo_seg = malloc(sizeof(t_segmento));
         nuevo_seg->id_segmento = seg_susp->id_segmento;
         nuevo_seg->tamanio = seg_susp->tamanio;
         nuevo_seg->base = hueco->base; 
         
-        // TODO: Tenés que actualizar el t_hueco (restarle el tamaño ocupado o borrarlo si se llenó)
-        // actualizar_espacio_hueco(hueco, seg_susp->tamanio); 
+        actualizar_espacio_hueco(hueco, seg_susp->tamanio); 
 
         uint32_t bytes_restantes = seg_susp->tamanio;
         uint32_t offset = 0;
 
-        // 3. Traemos los datos desde SWAP bloque por bloque
+        // Traemos los datos desde SWAP bloque por bloque
         for (int b = 0; b < list_size(seg_susp->bloques_swap_asignados); b++) {
             // Recuperamos el número de bloque
             int nro_bloque = (int)(intptr_t)list_get(seg_susp->bloques_swap_asignados, b);
@@ -1366,12 +1377,18 @@ t_resultado_proceso des_suspender_proceso(int pid) {
             uint32_t bytes_a_leer = (bytes_restantes > tamanio_bloque_swap) ? tamanio_bloque_swap : bytes_restantes;
             
             // Leemos del módulo SWAP (Petición de red)
-            void* buffer_bloque = leer_bloque_de_swap(nro_bloque); 
+            uint32_t tamanio_recuperado = 0;
+            void* buffer_bloque = leer_bloque_de_swap(proceso->pid, &tamanio_recuperado);
+
+            if (buffer_bloque == NULL) {
+                return PROCESO_SUSPENDIDO;
+            }
+
+            (void)tamanio_recuperado;
             
-            // Escribimos en los Memory Sticks (RAM)
+            // Escribimos en los Memory Sticks
             escribir_memoria_global(nuevo_seg->base + offset, buffer_bloque, bytes_a_leer);
             
-            // ¡MUY IMPORTANTE! Marcamos el bloque como libre en tu Bitmap
             liberar_bloque_en_bitmap(nro_bloque);
             
             free(buffer_bloque);
@@ -1382,7 +1399,6 @@ t_resultado_proceso des_suspender_proceso(int pid) {
         // Agregamos el segmento ya restaurado a la lista nueva
         list_add(tabla_segmentos_restaurados, nuevo_seg);
 
-        // Limpiamos la basura administrativa del segmento suspendido
         list_destroy(seg_susp->bloques_swap_asignados);
         free(seg_susp);
     }
@@ -1420,72 +1436,288 @@ bool escribir_bloque_en_swap(
     memcpy(payload->datos, datos, tamanio);
 
     t_header header = {
-        .opcode = OPCODE_SWAP_WRITE,
+        .opcode = OP_SWAP_SUSPEND,
         .payload_size = payload_size
     };
-    t_header respuesta;
+    t_header respuesta_header;
+    uint8_t payload_respuesta[sizeof(uint32_t) + sizeof(uint8_t)];
+    uint32_t pid_respuesta;
+    uint8_t exito;
+    bool respuesta_valida = false;
 
     pthread_mutex_lock(&mutex_comunicacion_swap);
 
-    bool respuesta_valida =
-        swap_conexion_fd >= 0 &&
-        enviar_todo(swap_conexion_fd, &header, sizeof(header)) &&
-        enviar_todo(swap_conexion_fd, payload, payload_size) &&
-        recibir_todo(swap_conexion_fd, &respuesta, sizeof(respuesta)) &&
-        respuesta.opcode == OPCODE_ACK &&
-        respuesta.payload_size == 0;
+    if (swap_conexion_fd < 0 ||
+        !enviar_todo(swap_conexion_fd, &header, sizeof(header)) ||
+        !enviar_todo(swap_conexion_fd, payload, payload_size)) {
 
+        log_error(logger, "Error al enviar la suspensión a SWAP");
+        goto finalizar_escritura_swap;
+    }
+
+    if (!recibir_todo(
+            swap_conexion_fd,
+            &respuesta_header,
+            sizeof(respuesta_header))) {
+
+        log_error(logger, "Error al recibir el header de OP_SWAP_SUSPEND_ACK");
+        goto finalizar_escritura_swap;
+    }
+
+    if (respuesta_header.opcode != OP_SWAP_SUSPEND_ACK ||
+        respuesta_header.payload_size != sizeof(payload_respuesta)) {
+
+        log_error(logger,
+            "Respuesta inválida de SWAP: opcode=0x%04X payload_size=%u",
+            respuesta_header.opcode,
+            respuesta_header.payload_size);
+        goto finalizar_escritura_swap;
+    }
+
+    if (!recibir_todo(
+            swap_conexion_fd,
+            payload_respuesta,
+            sizeof(payload_respuesta))) {
+
+        log_error(logger, "Error al recibir el payload de OP_SWAP_SUSPEND_ACK");
+        goto finalizar_escritura_swap;
+    }
+
+    memcpy(&pid_respuesta, payload_respuesta, sizeof(pid_respuesta));
+    memcpy(
+        &exito,
+        payload_respuesta + sizeof(pid_respuesta),
+        sizeof(exito));
+
+    if (pid_respuesta != numero_bloque || (exito != 0 && exito != 1)) {
+        log_error(logger,
+            "Payload inválido de OP_SWAP_SUSPEND_ACK: pid=%u exito=%u",
+            pid_respuesta,
+            exito);
+        goto finalizar_escritura_swap;
+    }
+
+    if (exito == 0) {
+        log_warning(logger, "SWAP rechazó la suspensión del PID %u", numero_bloque);
+        goto finalizar_escritura_swap;
+    }
+
+    respuesta_valida = true;
+
+finalizar_escritura_swap:
     pthread_mutex_unlock(&mutex_comunicacion_swap);
     free(payload);
 
     return respuesta_valida;
 }
 
-void* leer_bloque_de_swap(int nro_bloque) {
-    int cod_op = LEER_BLOQUE;
-    
-    // Bloqueamos el mutex ANTES de empezar a enviar cualquier byte por el socket
+void* leer_bloque_de_swap(int pid, uint32_t* tamanio_recuperado) {
+    enum {
+        OP_SWAP_UNSUSPEND = 0x0603,
+        OP_SWAP_UNSUSPEND_RESULT = 0x0604,
+        TAMANIO_METADATA_UNSUSPEND = sizeof(uint32_t) + sizeof(uint8_t) + sizeof(uint32_t)
+    };
+
+    typedef struct {
+        uint32_t pid;
+    } __attribute__((packed)) t_unsuspend_request;
+
+    const uint32_t max_payload_size = 64U * 1024U * 1024U;
+    void* payload = NULL;
+    void* datos_recuperados = NULL;
+
+    if (tamanio_recuperado == NULL) {
+        return NULL;
+    }
+
+    *tamanio_recuperado = 0;
+
+    if (swap_conexion_fd < 0 || pid <= 0) {
+        return NULL;
+    }
+
+    t_unsuspend_request request = {
+        .pid = (uint32_t)pid
+    };
+
     pthread_mutex_lock(&mutex_comunicacion_swap);
-    
-    // Enviamos la petición completa
-    bool peticion_enviada =
-        enviar_todo(swap_conexion_fd, &cod_op, sizeof(cod_op)) &&
-        enviar_todo(swap_conexion_fd, &nro_bloque, sizeof(nro_bloque));
 
-    if (!peticion_enviada) {
-        log_error(logger, "Error al solicitar el bloque %d a SWAP", nro_bloque);
-        pthread_mutex_unlock(&mutex_comunicacion_swap);
-        return NULL;
-    }
-    
-    // Reservamos la memoria
-    void* buffer_bloque = malloc(tamanio_bloque_swap);
-
-    if (buffer_bloque == NULL) {
-        log_error(logger, "No se pudo reservar el buffer para leer el bloque %d", nro_bloque);
-        pthread_mutex_unlock(&mutex_comunicacion_swap);
-        return NULL;
-    }
-    
-    // Esperamos la respuesta
-    if (!recibir_todo(
+    if (swap_conexion_fd < 0 ||
+        !enviar_mensaje(
             swap_conexion_fd,
-            buffer_bloque,
-            tamanio_bloque_swap)) {
-        log_error(logger, "Error al recibir el bloque %d desde SWAP. Se desconectó o falló la red.", nro_bloque);
-        free(buffer_bloque);
-        
-        
-        pthread_mutex_unlock(&mutex_comunicacion_swap);
-        return NULL; 
+            OP_SWAP_UNSUSPEND,
+            &request,
+            sizeof(request))) {
+
+        log_error(logger, "Error al solicitar la desuspensión del PID %d a SWAP", pid);
+        goto finalizar;
     }
-    
-    // La transacción terminó con éxito, liberamos el semáforo para que otro hilo pueda usar el socket
+
+    t_header header;
+
+    if (!recibir_todo(swap_conexion_fd, &header, sizeof(header))) {
+        log_error(logger, "Error al recibir la respuesta de desuspensión del PID %d desde SWAP", pid);
+        goto finalizar;
+    }
+
+    if (header.opcode != OP_SWAP_UNSUSPEND_RESULT ||
+        header.payload_size < TAMANIO_METADATA_UNSUSPEND ||
+        header.payload_size > max_payload_size) {
+
+        log_error(logger,
+            "Respuesta de desuspensión inválida para PID %d: opcode=0x%04X payload_size=%u",
+            pid,
+            header.opcode,
+            header.payload_size);
+        goto finalizar;
+    }
+
+    payload = malloc(header.payload_size);
+
+    if (payload == NULL) {
+        log_error(logger, "No se pudo reservar el payload de desuspensión del PID %d", pid);
+        goto finalizar;
+    }
+
+    if (!recibir_todo(swap_conexion_fd, payload, header.payload_size)) {
+        log_error(logger, "No se pudo recibir el payload de desuspensión del PID %d", pid);
+        goto finalizar;
+    }
+
+    uint32_t pid_respuesta;
+    uint8_t exito;
+    uint32_t tamanio;
+    uint8_t* bytes_payload = payload;
+
+    memcpy(&pid_respuesta, bytes_payload, sizeof(pid_respuesta));
+    memcpy(&exito, bytes_payload + sizeof(pid_respuesta), sizeof(exito));
+    memcpy(
+        &tamanio,
+        bytes_payload + sizeof(pid_respuesta) + sizeof(exito),
+        sizeof(tamanio));
+
+    if (pid_respuesta != (uint32_t)pid || (exito != 0 && exito != 1)) {
+        log_error(logger, "Contenido inválido en la respuesta de desuspensión del PID %d", pid);
+        goto finalizar;
+    }
+
+    if (exito == 0) {
+        if (tamanio != 0 || header.payload_size != TAMANIO_METADATA_UNSUSPEND) {
+            log_error(logger, "Respuesta negativa inválida de desuspensión para PID %d", pid);
+            goto finalizar;
+        }
+
+        log_warning(logger, "SWAP no encontró el PID %d para desuspender", pid);
+        goto finalizar;
+    }
+
+    if (tamanio == 0 ||
+        tamanio > UINT32_MAX - TAMANIO_METADATA_UNSUSPEND ||
+        header.payload_size != TAMANIO_METADATA_UNSUSPEND + tamanio) {
+
+        log_error(logger, "Tamaño inválido en la respuesta de desuspensión del PID %d", pid);
+        goto finalizar;
+    }
+
+    datos_recuperados = malloc(tamanio);
+
+    if (datos_recuperados == NULL) {
+        log_error(logger, "No se pudo reservar el buffer recuperado del PID %d", pid);
+        goto finalizar;
+    }
+
+    memcpy(datos_recuperados, bytes_payload + TAMANIO_METADATA_UNSUSPEND, tamanio);
+    *tamanio_recuperado = tamanio;
+
+finalizar:
+    free(payload);
     pthread_mutex_unlock(&mutex_comunicacion_swap);
-    
-    log_info(logger, "Bloque %d leído correctamente desde SWAP", nro_bloque);
-    
-    return buffer_bloque;
+    return datos_recuperados;
+}
+
+bool liberar_proceso_en_swap(uint32_t pid) {
+    if (pid == 0 || swap_conexion_fd < 0) {
+        log_error(logger, "No se puede liberar el PID %u en SWAP: conexión o PID inválido", pid);
+        return false;
+    }
+
+    t_free_request request = {
+        .pid = pid
+    };
+    uint8_t payload[sizeof(t_free_ack)];
+    bool resultado = false;
+
+    pthread_mutex_lock(&mutex_comunicacion_swap);
+
+    if (swap_conexion_fd < 0 ||
+        !enviar_mensaje(
+            swap_conexion_fd,
+            OP_SWAP_FREE,
+            &request,
+            sizeof(request))) {
+
+        log_error(logger, "Error de red al enviar OP_SWAP_FREE para el PID %u", pid);
+        goto finalizar_free;
+    }
+
+    t_header header;
+
+    if (!recibir_todo(swap_conexion_fd, &header, sizeof(header))) {
+        log_error(logger, "Error de red al recibir OP_SWAP_FREE_ACK para el PID %u", pid);
+        goto finalizar_free;
+    }
+
+    if (header.payload_size != sizeof(t_free_ack)) {
+        log_error(logger,
+            "Payload incorrecto en OP_SWAP_FREE_ACK para PID %u: %u bytes",
+            pid,
+            header.payload_size);
+        goto finalizar_free;
+    }
+
+    if (!recibir_todo(swap_conexion_fd, payload, sizeof(payload))) {
+        log_error(logger, "Error de red al recibir el payload de OP_SWAP_FREE_ACK para el PID %u", pid);
+        goto finalizar_free;
+    }
+
+    if (header.opcode != OP_SWAP_FREE_ACK) {
+        log_error(logger,
+            "Opcode incorrecto al liberar PID %u en SWAP: 0x%04X",
+            pid,
+            header.opcode);
+        goto finalizar_free;
+    }
+
+    uint32_t pid_respuesta;
+    uint8_t exito;
+
+    memcpy(&pid_respuesta, payload, sizeof(pid_respuesta));
+    memcpy(&exito, payload + sizeof(pid_respuesta), sizeof(exito));
+
+    if (pid_respuesta != pid) {
+        log_error(logger,
+            "PID distinto en OP_SWAP_FREE_ACK: esperado=%u recibido=%u",
+            pid,
+            pid_respuesta);
+        goto finalizar_free;
+    }
+
+    if (exito != 0 && exito != 1) {
+        log_error(logger, "Valor de exito inválido en OP_SWAP_FREE_ACK para PID %u: %u", pid, exito);
+        goto finalizar_free;
+    }
+
+    if (exito == 0) {
+        log_warning(logger, "SWAP no encontró bloques asociados al PID %u", pid);
+        goto finalizar_free;
+    }
+
+    log_info(logger, "SWAP liberó los bloques asociados al PID %u", pid);
+    resultado = true;
+
+finalizar_free:
+    pthread_mutex_unlock(&mutex_comunicacion_swap);
+    return resultado;
 }
 
 void liberar_bloque_en_bitmap(int nro_bloque) {
@@ -1543,16 +1775,23 @@ void finalizar_proceso_memoria(int pid) {
         return;
     }
 
+    if (proceso->suspendido && !liberar_proceso_en_swap((uint32_t)pid)) {
+        log_warning(logger,
+            "La limpieza local del PID %d continuará aunque SWAP no haya liberado bloques",
+            pid);
+    }
+
     // 2. Liberamos la tabla de segmentos y el espacio físico llamando a la nueva función
     liberar_segmentos_proceso(proceso);
 
-    // 3. Liberamos la lista de instrucciones
+    // Liberamos la lista de instrucciones
     if (proceso->instrucciones != NULL) {
+        
         // TODO: Asegurate de usar la función correcta si tus instrucciones son char* o structs
         list_destroy_and_destroy_elements(proceso->instrucciones, free);
     }
 
-    // 4. Liberamos el string del path
+    // Liberamos el string del path
     if (proceso->path_instrucciones != NULL) {
         free(proceso->path_instrucciones);
     }
@@ -1782,4 +2021,89 @@ bool atender_guardado_contexto(int socket_cpu,const void* payload,uint32_t paylo
 
     log_info(logger, "## Contexto guardado para PID: %u", pid);
     return enviar_mensaje(socket_cpu, OPCODE_ACK, NULL, 0);
+}
+
+bool atender_solicitud_tabla_segmentos(int socket_cpu,const void* payload,uint32_t payload_size) {
+    if (socket_cpu < 0 || payload == NULL || payload_size != sizeof(uint32_t)) {
+        log_error(logger, "Solicitud de tabla de segmentos invalida");
+        return false;
+    }
+
+    uint32_t pid;
+    memcpy(&pid, payload, sizeof(pid));
+
+    if (pid > INT_MAX) {
+        log_error(logger, "PID invalido para solicitar tabla de segmentos: %u", pid);
+        return false;
+    }
+
+    const uint32_t tamanio_cabecera = sizeof(uint32_t) * 2;
+    const uint32_t tamanio_segmento = sizeof(uint32_t) * 3;
+    uint32_t cantidad = 0;
+    uint32_t tamanio_respuesta;
+    void* respuesta = NULL;
+
+    pthread_mutex_lock(&mutex_procesos);
+
+    t_proceso_memoria* proceso = buscar_proceso_por_pid((int) pid);
+
+    if (proceso != NULL &&
+        !proceso->suspendido &&
+        proceso->contexto != NULL &&
+        proceso->contexto->tabla_segmentos != NULL) {
+
+        cantidad = (uint32_t) list_size(proceso->contexto->tabla_segmentos);
+    }
+
+    if (cantidad > (UINT32_MAX - tamanio_cabecera) / tamanio_segmento) {
+        log_error(logger, "La tabla de segmentos del PID %u es demasiado grande", pid);
+        pthread_mutex_unlock(&mutex_procesos);
+        return false;
+    }
+
+    tamanio_respuesta = tamanio_cabecera + cantidad * tamanio_segmento;
+    respuesta = malloc(tamanio_respuesta);
+
+    if (respuesta == NULL) {
+        log_error(logger, "No se pudo reservar la respuesta de tabla de segmentos del PID %u", pid);
+        pthread_mutex_unlock(&mutex_procesos);
+        return false;
+    }
+
+    uint32_t offset = 0;
+    memcpy((uint8_t*) respuesta + offset, &pid, sizeof(pid));
+    offset += sizeof(pid);
+    memcpy((uint8_t*) respuesta + offset, &cantidad, sizeof(cantidad));
+    offset += sizeof(cantidad);
+
+    for (uint32_t i = 0; i < cantidad; i++) {
+        t_segmento* segmento = list_get(proceso->contexto->tabla_segmentos, (int) i);
+
+        if (segmento == NULL || segmento->id_segmento < 0) {
+            log_error(logger, "Segmento invalido en la tabla del PID %u", pid);
+            free(respuesta);
+            pthread_mutex_unlock(&mutex_procesos);
+            return false;
+        }
+
+        uint32_t segment_id = (uint32_t) segmento->id_segmento;
+        memcpy((uint8_t*) respuesta + offset, &segment_id, sizeof(segment_id));
+        offset += sizeof(segment_id);
+        memcpy((uint8_t*) respuesta + offset, &segmento->base, sizeof(segmento->base));
+        offset += sizeof(segmento->base);
+        memcpy((uint8_t*) respuesta + offset, &segmento->tamanio, sizeof(segmento->tamanio));
+        offset += sizeof(segmento->tamanio);
+    }
+
+    pthread_mutex_unlock(&mutex_procesos);
+
+    bool enviado = enviar_mensaje(
+        socket_cpu,
+        OPCODE_SEGMENT_TABLE,
+        respuesta,
+        tamanio_respuesta
+    );
+
+    free(respuesta);
+    return enviado;
 }

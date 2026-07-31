@@ -33,7 +33,7 @@ bool enviar_mensaje_memory_stick(
 
 void atender_operaciones_memoria(
     int socket,
-    int id_cpu,
+    const char* id_cpu,
     bool es_kernel_memory,
     t_log* logger,
     void* memoria_principal,
@@ -47,7 +47,7 @@ void atender_operaciones_memoria(
             if (es_kernel_memory) {
                 log_error(logger, "Kernel Memory se ha desconectado.");
             } else {
-                log_error(logger, "La CPU #%d se ha desconectado.", id_cpu);
+                log_error(logger, "La CPU #%s se ha desconectado.", id_cpu);
             }
             break; 
         }
@@ -114,14 +114,21 @@ void atender_operaciones_memoria(
                     break;
                 }
 
-                uint32_t payload_respuesta = sizeof(uint32_t) + tamanio;
+                bool es_lectura_kernel_memory =
+                    header.opcode == OPCODE_KM_MS_READ;
+                uint32_t offset_datos =
+                    es_lectura_kernel_memory ? sizeof(uint32_t) : 0;
+                uint32_t payload_respuesta = offset_datos + tamanio;
                 void* buffer_lectura = malloc(payload_respuesta);
                 validar_recurso(buffer_lectura, "Buffer lectura", "malloc");
 
-                memcpy(buffer_lectura, &tamanio, sizeof(tamanio));
+                if (es_lectura_kernel_memory) {
+                    memcpy(buffer_lectura, &tamanio, sizeof(tamanio));
+                }
+
                 pthread_mutex_lock(mutex_memoria);
                 memcpy(
-                    (uint8_t*)buffer_lectura + sizeof(tamanio),
+                    (uint8_t*)buffer_lectura + offset_datos,
                     (uint8_t*)memoria_principal + direccion_fisica,
                     tamanio
                 );
@@ -198,7 +205,7 @@ void atender_operaciones_memoria(
                 if (es_kernel_memory) {
                     log_error(logger, "Operacion desconocida de Kernel Memory: %u", header.opcode);
                 } else {
-                    log_error(logger, "Operacion desconocida de la CPU #%d: %u", id_cpu, header.opcode);
+                    log_error(logger, "Operacion desconocida de la CPU #%s: %u", id_cpu, header.opcode);
                 }
                 break;
         }
@@ -210,9 +217,43 @@ void atender_operaciones_memoria(
 void* atender_cliente_cpu(void* arg) {
     t_hilo_cpu_args* args = arg;
     t_log* logger = args->logger;
-    int id_cpu = args->id_cpu;
+    t_header handshake;
 
-    log_info(args->logger, "Atendiendo CPU #%d", args->id_cpu);
+    if (!recibir_todo(args->socket_cliente, &handshake, sizeof(handshake))) {
+        log_error(logger, "No se pudo recibir el handshake de CPU");
+        close(args->socket_cliente);
+        free(args);
+        return NULL;
+    }
+
+    if (handshake.opcode != OPCODE_HANDSHAKE_CPU_KM ||
+        handshake.payload_size != MAX_CPU_ID_LEN) {
+
+        log_error(logger,
+            "Handshake invalido de CPU. Opcode: %u - Payload size: %u",
+            handshake.opcode,
+            handshake.payload_size);
+        close(args->socket_cliente);
+        free(args);
+        return NULL;
+    }
+
+    if (!recibir_todo(args->socket_cliente, args->id_cpu, MAX_CPU_ID_LEN)) {
+        log_error(logger, "No se pudo recibir el identificador de CPU");
+        close(args->socket_cliente);
+        free(args);
+        return NULL;
+    }
+    args->id_cpu[MAX_CPU_ID_LEN] = '\0';
+
+    if (!enviar_mensaje_memory_stick(args->socket_cliente, OPCODE_ACK, NULL, 0)) {
+        log_error(logger, "No se pudo confirmar el handshake de CPU #%s", args->id_cpu);
+        close(args->socket_cliente);
+        free(args);
+        return NULL;
+    }
+
+    log_info(args->logger, "Atendiendo CPU #%s", args->id_cpu);
 
     atender_operaciones_memoria(
         args->socket_cliente,
@@ -226,8 +267,10 @@ void* atender_cliente_cpu(void* arg) {
     );
 
     close(args->socket_cliente);
+    char id_cpu[MAX_CPU_ID_LEN + 1];
+    memcpy(id_cpu, args->id_cpu, sizeof(id_cpu));
     free(args);
-    log_info(logger, "Finalizando hilo de atencion para CPU #%d", id_cpu);
+    log_info(logger, "Finalizando hilo de atencion para CPU #%s", id_cpu);
     return NULL;
 }
 
@@ -239,7 +282,7 @@ void* atender_kernel_memory(void* arg) {
 
     atender_operaciones_memoria(
         args->socket_kernel_memory,
-        -1,
+        NULL,
         true,
         args->logger,
         args->memoria_principal,
