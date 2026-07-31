@@ -95,7 +95,7 @@ int crear_servidor(char* puerto, t_log* logger)
 	}
 
 	freeaddrinfo(servinfo);
-	log_trace(logger, "Listo para escuchar a mi cliente ;) ");
+	if (logger != NULL) log_trace(logger, "Listo para escuchar a mi cliente ;) ");
 
 	return socket_servidor;
 }
@@ -110,7 +110,7 @@ void* esperar_cliente(void* parametros)
 	t_log* logger = argumentos->logger;
 	free(argumentos);
 
-	log_info(logger, "esperar_cliente");
+	if (logger != NULL) log_info(logger, "esperar_cliente");
 	
 	// Creamos un hilo para atender cada conexion entrante
 	while (1) {
@@ -118,18 +118,18 @@ void* esperar_cliente(void* parametros)
         int *socket_cliente = malloc(sizeof(int));
 
         if (socket_cliente == NULL) {
-            log_error(logger, "No se pudo reservar memoria para el socket cliente");
+            if (logger != NULL) log_error(logger, "No se pudo reservar memoria para el socket cliente");
             continue;
         }
 
         *socket_cliente = accept(socket_servidor, NULL, NULL);
-		log_info(logger, "Se recibio conexion de %s", tipo_conexion);
+		if (logger != NULL) log_info(logger, "Se recibio conexion de %s", tipo_conexion);
 		handshake_server(*socket_cliente, logger);
 
         parametros_atender* parametros_cliente = malloc(sizeof(parametros_atender));
 
         if (parametros_cliente == NULL) {
-            log_error(logger, "No se pudo reservar memoria para atender al cliente");
+            if (logger != NULL) log_error(logger, "No se pudo reservar memoria para atender al cliente");
             close(*socket_cliente);
             free(socket_cliente);
             continue;
@@ -152,18 +152,18 @@ void handshake_server(int socket_cliente, t_log* logger){
 	int32_t resultError = -1;
 
 	if (!recibir_todo(socket_cliente, &handshake, sizeof(handshake))) {
-		log_error(logger, "No se pudo recibir el handshake");
+		if (logger != NULL) log_error(logger, "No se pudo recibir el handshake");
 		return;
 	}
 
-	log_info(logger, "bytes recibidos %lu", sizeof(handshake));
+	if (logger != NULL) log_info(logger, "bytes recibidos %lu", sizeof(handshake));
 	
 	if (handshake == 99) {
 		enviar_todo(socket_cliente, &resultOk, sizeof(resultOk));
-		log_info(logger, "Handshake OK");
+		if (logger != NULL) log_info(logger, "Handshake OK");
 	} else {
 		enviar_todo(socket_cliente, &resultError, sizeof(resultError));
-		log_info(logger, "Handshake ERROR");
+		if (logger != NULL) log_info(logger, "Handshake ERROR");
 	}
 }
 int recibir_operacion(int socket_cliente){
@@ -185,13 +185,13 @@ void* atender_cliente(void* parametros){
 	int socket_actual = *cliente;
 	free(parametros);
 	
-	log_info(logger, "atender_cliente");
+	if (logger != NULL) log_info(logger, "atender_cliente");
     
     while (1) {
 		int cod_op = recibir_operacion(socket_actual);
 		
 		if (cod_op == -1) {
-        	log_error(logger, "Cliente desconectado");
+			if (logger != NULL) log_error(logger, "Cliente desconectado");
             close(socket_actual);
             free(cliente);
             return NULL;
@@ -206,7 +206,7 @@ void* atender_cliente(void* parametros){
 void iniciar_servidor(char* puerto, char* tipo_conexion, t_log* logger, pthread_t* thread, t_handler handler) {
     
     int socket = crear_servidor(puerto, logger);
-    log_info(logger, "Servidor %s listo para recibir conexiones", tipo_conexion);
+    if (logger != NULL) log_info(logger, "Servidor %s listo para recibir conexiones", tipo_conexion);
     
     parametros_conexion* parametros = malloc(sizeof(parametros_conexion));
     parametros->socket_servidor = socket;
@@ -243,9 +243,9 @@ int crear_conexion(char* ip, char* puerto, t_log* logger) {
     if (result == -1) {
         // Falló la conexión. Verificamos si fue porque el puerto estaba "cerrado"
         if (errno == ECONNREFUSED) {
-            log_error(logger, "El puerto %s está cerrado. No hay servidor escuchando.", puerto);
+            if (logger != NULL) log_error(logger, "El puerto %s está cerrado. No hay servidor escuchando.", puerto);
         } else {
-            log_error(logger, "Error de conexión genérico: %s", strerror(errno));
+            if (logger != NULL) log_error(logger, "Error de conexión genérico: %s", strerror(errno));
         }
         
         close(socket_cliente);
@@ -261,23 +261,23 @@ void handshake_cliente(int socket_cliente, t_log* logger){
 	int32_t result;
 
 	if (!enviar_todo(socket_cliente, &handshake, sizeof(handshake))) {
-		log_error(logger, "No se pudo enviar el handshake");
+		if (logger != NULL) log_error(logger, "No se pudo enviar el handshake");
 		return;
 	}
 
-	log_info(logger, "bytes enviados %lu", sizeof(handshake));
+	if (logger != NULL) log_info(logger, "bytes enviados %lu", sizeof(handshake));
 
 	if (!recibir_todo(socket_cliente, &result, sizeof(result))) {
-		log_error(logger, "No se pudo recibir la respuesta del handshake");
+		if (logger != NULL) log_error(logger, "No se pudo recibir la respuesta del handshake");
 		return;
 	}
 
 	if (result == 0) {
     	// Handshake OK
-		log_info(logger, "Handshake OK");
+		if (logger != NULL) log_info(logger, "Handshake OK");
 	} else {
     	// Handshake ERROR
-		log_info(logger, "Handshake ERROR");
+		if (logger != NULL) log_info(logger, "Handshake ERROR");
 	}
 }
 
@@ -290,9 +290,9 @@ int iniciar_conexion(char* ip, char* puerto, t_log* logger) {
     
     int socket = crear_conexion(ip, puerto,logger);
 	if(socket == -1){
-		log_warning(logger,"No se pudo establecer la conexión. Abortando handshake.");
+		if (logger != NULL) log_warning(logger,"No se pudo establecer la conexión. Abortando handshake.");
 	}
-	log_info(logger,"Conexion creada puerto:%s, ip:%s",puerto,ip);
+	if (logger != NULL) log_info(logger,"Conexion creada puerto:%s, ip:%s",puerto,ip);
     handshake_cliente(socket, logger);
 	liberar_conexion(socket);
 
