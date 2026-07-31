@@ -78,6 +78,8 @@ void encolar_proceso_en_ready(t_pcb* proceso) {
     }
 
     sem_post(&sem_procesos_en_ready);
+
+    intentar_desalojar(proceso);
 }
 
 void devolver_a_ready(t_pcb* proceso) {
@@ -177,6 +179,27 @@ void dessuspender_proceso() {
     free(respuesta.payload);
 }
 
+void crear_mutex(char* nombre) {
+    t_mutex* nuevo = malloc(sizeof(t_mutex));
+    nuevo->nombre = strdup(nombre);
+    nuevo->duenio = NULL;
+    nuevo->cola_espera = queue_create();
+
+    pthread_mutex_lock(&mutex_mutexes);
+    list_add(mutexes, nuevo);
+    pthread_mutex_unlock(&mutex_mutexes);
+}
+
+t_mutex* buscar_mutex_por_nombre(char* nombre) {
+    for (int i = 0; i < list_size(mutexes); i++) {
+        t_mutex* mutex = list_get(mutexes, i);
+        if (strcmp(mutex->nombre, nombre) == 0) {
+            return mutex;
+        }
+    }
+    return NULL;
+}
+
 bool aplica_quantum(t_pcb* proceso) {
     if (strcmp(config_kernel_scheduler.planification_algorithm, "RR") == 0) {
         return true;
@@ -238,8 +261,6 @@ void iniciar_timer_suspension(t_pcb* proceso) {
 
     return NULL;
 }
-
-
 
 char* estado_a_string(t_estado estado) {
     switch (estado) {

@@ -270,5 +270,8 @@ void* servidor_io(void* arg);
 void* manejar_io(void* arg);
 t_io* buscar_io_libre(char* tipo, t_pcb* proceso);
 t_respuesta_memoria consultar_memoria(uint32_t opcode, void* payload, uint32_t size);
+void mutex_lock(t_cpu* cpu, t_pcb* proceso, char* nombre);
+void mutex_unlock(t_cpu* cpu, t_pcb* proceso, char* nombre);
+void intentar_desalojar(t_pcb* proceso);
 
 #endif

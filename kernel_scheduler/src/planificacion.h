@@ -63,5 +63,7 @@ void iniciar_timer_suspension(t_pcb* proceso);
 t_pcb* buscar_en_cola_por_pid(t_list* cola, uint32_t pid);
 void bloquear_proceso(t_pcb* proceso);
 void dessuspender_proceso();
+void crear_mutex(char* nombre);
+t_mutex* buscar_mutex_por_nombre(char* nombre);
 
 #endif

@@ -164,7 +164,7 @@ void* manejar_cpu(void* arg) {
                 liberar_cpu(cpu);
                 devolver_a_ready(proceso);
             } else if (strcmp(proceso_devuelto->motivo, "INTERRUPT_PREEMPTION") == 0) {
-                // TODO: log_info(logger, "## (%d) Prioridad: %d - Desalojado por cola más prioritaria por el proceso %d con prioridad %d", proceso->pid, proceso->prioridad_actual, proceso->pid, proceso->prioridad_actual);
+                log_info(logger, "## (%d) Prioridad: %d - Desalojado por cola más prioritaria por el proceso %d con prioridad %d", proceso->pid, proceso->prioridad_actual, proceso->pid, proceso->prioridad_actual);
                 liberar_cpu(cpu);
                 devolver_a_ready(proceso);
             } else if (strcmp(proceso_devuelto->motivo, "INTERRUPT_COMPACTATION") == 0) {
@@ -407,12 +407,147 @@ void atender_syscall(t_cpu* cpu, t_pcb* proceso) {
         break;
     }
 
+    case OPCODE_SYSCALL_MUTEX_CREATE: {
+        t_syscall_mutex_create* syscall_mutex_create = (t_syscall_mutex_create*) payload;
+        log_info(logger, "## (%d) - Solicitó syscall: MUTEX_CREATE", proceso->pid);
+
+        char* nombre = malloc(syscall_mutex_create->nombre_length + 1);
+        memcpy(nombre, syscall_mutex_create->nombre, syscall_mutex_create->nombre_length);
+        nombre[syscall_mutex_create->nombre_length] = '\0';
+
+        crear_mutex(nombre);
+        free(nombre);
+
+        t_ejecutar_proceso ejecutar = { .pid = proceso->pid};
+        enviar_mensaje(cpu->socket, OPCODE_EXECUTE_PROCESS, &ejecutar, sizeof(ejecutar));
+        break;
+    }
+
+    case OPCODE_SYSCALL_MUTEX_LOCK: {
+        t_syscall_mutex_lock* syscall_mutex_lock = (t_syscall_mutex_lock*) payload;
+        log_info(logger, "## (%d) - Solicitó syscall: MUTEX_LOCK", proceso->pid);
+
+        char* nombre = malloc(syscall_mutex_lock->nombre_length +1);
+        memcpy(nombre, syscall_mutex_lock->nombre, syscall_mutex_lock->nombre_length);
+        nombre[syscall_mutex_lock->nombre_length] = '\0';
+
+        mutex_lock(cpu, proceso, nombre);
+        free(nombre);
+        break;
+    }
+
+    case OPCODE_SYSCALL_MUTEX_UNLOCK: {
+        t_syscall_mutex_unlock* syscall_mutex_unlock = (t_syscall_mutex_unlock*) payload;
+        log_info(logger, "## (%d) - Solicitó syscall: MUTEX_UNLOCK", proceso->pid);
+
+        char* nombre = malloc(syscall_mutex_unlock->nombre_length +1);
+        memcpy(nombre, syscall_mutex_unlock->nombre, syscall_mutex_unlock->nombre_length);
+        nombre[syscall_mutex_unlock->nombre_length] = '\0';
+
+        mutex_unlock(cpu, proceso, nombre);
+        free(nombre);
+        break;
+    }
+
     default:
         log_warning(logger, "Syscall todavía no implementada: %d", opcode);
         break;
     }
 
     free(payload);
+}
+
+void mutex_lock(t_cpu* cpu, t_pcb* proceso, char* nombre) {
+    pthread_mutex_lock(&mutex_mutexes);
+    t_mutex * mutex = buscar_mutex_por_nombre(nombre);
+
+    if (mutex == NULL) {
+        pthread_mutex_unlock(&mutex_mutexes);
+        log_warning(logger, "## (%d) intento LOCK de un mutex inexistente: %s", proceso->pid, nombre);
+
+        t_ejecutar_proceso ejecutar = { .pid = proceso->pid };
+        enviar_mensaje(cpu->socket, OPCODE_EXECUTE_PROCESS, &ejecutar, sizeof(ejecutar));
+        return;
+    }
+
+    if (mutex->duenio == NULL) {
+        mutex->duenio = proceso;
+        pthread_mutex_unlock(&mutex_mutexes);
+
+        t_ejecutar_proceso ejecutar = { .pid = proceso->pid };
+        enviar_mensaje(cpu->socket, OPCODE_EXECUTE_PROCESS, &ejecutar, sizeof(ejecutar));
+    } else {
+        if (proceso->prioridad_actual < mutex->duenio->prioridad_actual) {
+            log_info(logger, "## (%d) Hereda la prioridad de (%d): %d -> %d", mutex->duenio->pid, proceso->pid, mutex->duenio->prioridad_actual, proceso->prioridad_actual);
+            mutex->duenio->prioridad_actual = proceso->prioridad_actual;
+        }
+
+        cambiar_estado_proceso(proceso, BLOCKED);
+        queue_push(mutex->cola_espera, proceso);
+        liberar_cpu(cpu);
+        pthread_mutex_unlock(&mutex_mutexes);
+    }
+}
+
+void mutex_unlock(t_cpu* cpu, t_pcb* proceso, char* nombre) {
+    pthread_mutex_lock(&mutex_mutexes);
+    t_mutex* mutex = buscar_mutex_por_nombre(nombre);
+
+    if (mutex == NULL || mutex->duenio != proceso) {
+        pthread_mutex_unlock(&mutex_mutexes);
+        log_warning(logger, "## (%d) intento UNLOCK en un mutex que no le pertenece: %s", proceso->pid, nombre);
+        t_ejecutar_proceso ejecutar = { .pid = proceso->pid};
+        enviar_mensaje(cpu->socket, OPCODE_EXECUTE_PROCESS, &ejecutar, sizeof(ejecutar));
+        return;
+    }
+
+    if (proceso->prioridad_actual != proceso->prioridad_inicial) {
+        log_info(logger, "## (%d) Devuelve la prioridad heredada: %d -> %d", proceso->pid, proceso->prioridad_actual, proceso->prioridad_inicial);
+        proceso->prioridad_actual = proceso->prioridad_inicial;
+    }
+
+    if (!queue_is_empty(mutex->cola_espera)) {
+        t_pcb* siguiente = queue_pop(mutex->cola_espera);
+        mutex->duenio = siguiente;
+        pthread_mutex_unlock(&mutex_mutexes);
+
+        cambiar_estado_proceso(siguiente, READY);
+        encolar_proceso_en_ready(siguiente);
+    } else {
+        mutex->duenio = NULL;
+        pthread_mutex_unlock(&mutex_mutexes);
+    }
+
+    t_ejecutar_proceso ejecutar = { .pid = proceso->pid };
+    enviar_mensaje(cpu->socket, OPCODE_EXECUTE_PROCESS, &ejecutar, sizeof(ejecutar));
+}
+
+void intentar_desalojar(t_pcb* proceso) {
+    if (strcmp(config_kernel_scheduler.planification_algorithm, "CMN") != 0 || !config_kernel_scheduler.queue_preemption) {
+        return;
+    }
+
+    pthread_mutex_lock(&mutex_cpus);
+
+    t_cpu* victima = NULL;
+    for(int i = 0; i < list_size(cpus); i++) {
+        t_cpu* cpu = list_get(cpus, i);
+
+        if (cpu->proceso_ejecutando == NULL) {
+            pthread_mutex_unlock(&mutex_cpus);
+            return;
+        }
+        if (victima == NULL || cpu->proceso_ejecutando->prioridad_actual > victima->proceso_ejecutando->prioridad_actual) {
+            victima = cpu;
+        }
+    }
+
+    if (victima != NULL && proceso->prioridad_actual < victima->proceso_ejecutando->prioridad_actual) {
+        t_interrupcion mensaje = { .tipo = INTERRUPT_PREEMPTION };
+        enviar_mensaje(victima->socket, OPCODE_INTERRUPT, &mensaje, sizeof(mensaje));
+    }
+
+    pthread_mutex_unlock(&mutex_cpus);
 }
 
 void manejar_notificacion(uint32_t opcode, void* payload) {
