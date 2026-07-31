@@ -9,7 +9,12 @@ static pthread_mutex_t mutex_envio_scheduler = PTHREAD_MUTEX_INITIALIZER;
 
 void* atender_hilo_kernel_scheduler(void* arg){
     int kernel_scheduler_fd = inicializarPuerto(config_kernel_memory.puerto_kernel_scheduler);
-    if (kernel_scheduler_fd) log_info(logger, "Escuchando Kernel Scheduler");
+    if (kernel_scheduler_fd == -1) {
+        log_error(logger, "No se pudo iniciar el servidor para Kernel Scheduler");
+        return NULL;
+    }
+
+    log_info(logger, "Escuchando Kernel Scheduler");
 
     int socket_scheduler = escucharPuerto(kernel_scheduler_fd);
 
@@ -91,6 +96,14 @@ void* atender_hilo_kernel_scheduler(void* arg){
 
             free(payload);
         }
+
+        pthread_mutex_lock(&mutex_envio_scheduler);
+        if (kernel_scheduler_conexion_fd == socket_scheduler) {
+            kernel_scheduler_conexion_fd = -1;
+        }
+        pthread_mutex_unlock(&mutex_envio_scheduler);
+
+        close(socket_scheduler);
     } else { // Si falla la conexion
         log_error(logger, "ERROR no se pudo conectar con kernel scheduler");
     }
@@ -155,6 +168,7 @@ void atender_peticion_kernel_scheduler(uint32_t cod_op, const void* payload, uin
 
 void atender_confirmacion_compactacion(const void* payload, uint32_t payload_size, int socket, t_log* logger) {
     (void) payload;
+    (void) socket;
 
     if (payload_size != 0) {
         log_error(logger,
@@ -164,7 +178,7 @@ void atender_confirmacion_compactacion(const void* payload, uint32_t payload_siz
     }
 
     if (compactar_memoria()) {
-        if (!enviar_mensaje(socket, OPCODE_COMPACT_FINISHED, NULL, 0)) {
+        if (!enviar_al_scheduler(OPCODE_COMPACT_FINISHED, NULL, 0)) {
             log_error(logger, "No se pudo confirmar la finalización de la compactación");
         }
     } else {
@@ -449,7 +463,7 @@ void manejar_desconexion_memory_stick(int socket) {
     }
 }
 
-bool enviar_codigo_al_scheduler(uint32_t codigo) {
+bool enviar_al_scheduler(uint32_t opcode, const void* payload, uint32_t payload_size) {
     pthread_mutex_lock(&mutex_envio_scheduler);
 
     if (kernel_scheduler_conexion_fd < 0) {
@@ -457,8 +471,8 @@ bool enviar_codigo_al_scheduler(uint32_t codigo) {
         return false;
     }
 
-    if (!enviar_mensaje(kernel_scheduler_conexion_fd, codigo, NULL, 0)) {
-        log_error(logger,"No se pudo enviar correctamente el aviso al Kernel Scheduler");
+    if (!enviar_mensaje(kernel_scheduler_conexion_fd, opcode, payload, payload_size)) {
+        log_error(logger,"No se pudo enviar correctamente el mensaje al Kernel Scheduler");
         pthread_mutex_unlock(&mutex_envio_scheduler);
         return false;
     }
@@ -468,13 +482,13 @@ bool enviar_codigo_al_scheduler(uint32_t codigo) {
 }
 
 void notificar_memoria_disponible_al_scheduler() {
-    if (enviar_codigo_al_scheduler(OPCODE_NEW_MS_AVAILABLE)) {
+    if (enviar_al_scheduler(OPCODE_NEW_MS_AVAILABLE, NULL, 0)) {
         log_info(logger, "Se notificó al Kernel Scheduler que hay más memoria disponible");
     }
 }
 
 void notificar_memoria_corrupta_al_scheduler() {
-    if (enviar_codigo_al_scheduler(OPCODE_MEMORY_CORRUPTED)) {
+    if (enviar_al_scheduler(OPCODE_MEMORY_CORRUPTED, NULL, 0)) {
         log_info(logger, "Se notificó corrupción de memoria al Kernel Scheduler");
     }
 }
