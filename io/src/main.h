@@ -1,17 +1,14 @@
-#ifndef CPU_H_
-#define CPU_H_
+#ifndef IO_H_
+#define IO_H_
 
-#include <utils/herramientas.h>
-#include <utils/socket.h>
+#include <utils/comunicacion_utils.h>
+#include <commons/config.h>
+#include <commons/log.h>
 
-typedef struct 
-{
-    char* ip_kernel_memory;
-    char* puerto_kernel_memory;
+typedef struct {
+    char* ip_kernel_scheduler;
+    char* puerto_kernel_scheduler;
     char* log_level;
-}t_config_cpu;
+} t_config_io;
 
-t_config_cpu cargar_configuracion(t_config*);
-
-
-#endif /* CPU_H_ */
+#endif
