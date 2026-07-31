@@ -88,13 +88,13 @@ typedef struct {
     uint32_t segment_id;
     uint32_t tamanio;
 } __attribute__((packed)) t_crear_segmento;
-
+/*
 typedef struct {
     uint32_t pid;
     uint32_t segment_id;
     uint32_t tamanio;
 } __attribute__((packed)) t_compact_required;
-
+*/
 typedef struct {
     uint32_t pid;
     uint32_t segment_id;
@@ -107,12 +107,12 @@ typedef struct {
 typedef struct {
     uint32_t pid;
 } __attribute__((packed)) t_dessuspender_proceso;
-
+/*
 typedef struct {
     uint32_t pid;
     uint8_t  exito;
 } __attribute__((packed)) t_dessuspender_resultado;
-
+*/
 typedef struct {
     uint32_t pid;
 } __attribute__((packed)) t_finalizar_proceso;
