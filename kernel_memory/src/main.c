@@ -13,7 +13,7 @@ int main(int argc, char* argv[]) {
     char* ruta_config = argv[1];
 
     logger = iniciar_logger("tp_requiemSO.log", "log_kernel_memory");
-        if (logger == NULL) return EXIT_FAILURE;
+    if (logger == NULL) return EXIT_FAILURE;
 
     aConfig = iniciar_config(ruta_config);
 
