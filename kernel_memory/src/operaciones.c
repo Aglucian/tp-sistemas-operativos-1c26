@@ -1437,18 +1437,72 @@ bool escribir_bloque_en_swap(
         .opcode = OP_SWAP_SUSPEND,
         .payload_size = payload_size
     };
-    t_header respuesta;
+    t_header respuesta_header;
+    uint8_t payload_respuesta[sizeof(uint32_t) + sizeof(uint8_t)];
+    uint32_t pid_respuesta;
+    uint8_t exito;
+    bool respuesta_valida = false;
 
     pthread_mutex_lock(&mutex_comunicacion_swap);
 
-    bool respuesta_valida =
-        swap_conexion_fd >= 0 &&
-        enviar_todo(swap_conexion_fd, &header, sizeof(header)) &&
-        enviar_todo(swap_conexion_fd, payload, payload_size) &&
-        recibir_todo(swap_conexion_fd, &respuesta, sizeof(respuesta)) &&
-        respuesta.opcode == OP_SWAP_SUSPEND_ACK &&
-        respuesta.exito == 1;
+    if (swap_conexion_fd < 0 ||
+        !enviar_todo(swap_conexion_fd, &header, sizeof(header)) ||
+        !enviar_todo(swap_conexion_fd, payload, payload_size)) {
 
+        log_error(logger, "Error al enviar la suspensión a SWAP");
+        goto finalizar_escritura_swap;
+    }
+
+    if (!recibir_todo(
+            swap_conexion_fd,
+            &respuesta_header,
+            sizeof(respuesta_header))) {
+
+        log_error(logger, "Error al recibir el header de OP_SWAP_SUSPEND_ACK");
+        goto finalizar_escritura_swap;
+    }
+
+    if (respuesta_header.opcode != OP_SWAP_SUSPEND_ACK ||
+        respuesta_header.payload_size != sizeof(payload_respuesta)) {
+
+        log_error(logger,
+            "Respuesta inválida de SWAP: opcode=0x%04X payload_size=%u",
+            respuesta_header.opcode,
+            respuesta_header.payload_size);
+        goto finalizar_escritura_swap;
+    }
+
+    if (!recibir_todo(
+            swap_conexion_fd,
+            payload_respuesta,
+            sizeof(payload_respuesta))) {
+
+        log_error(logger, "Error al recibir el payload de OP_SWAP_SUSPEND_ACK");
+        goto finalizar_escritura_swap;
+    }
+
+    memcpy(&pid_respuesta, payload_respuesta, sizeof(pid_respuesta));
+    memcpy(
+        &exito,
+        payload_respuesta + sizeof(pid_respuesta),
+        sizeof(exito));
+
+    if (pid_respuesta != numero_bloque || (exito != 0 && exito != 1)) {
+        log_error(logger,
+            "Payload inválido de OP_SWAP_SUSPEND_ACK: pid=%u exito=%u",
+            pid_respuesta,
+            exito);
+        goto finalizar_escritura_swap;
+    }
+
+    if (exito == 0) {
+        log_warning(logger, "SWAP rechazó la suspensión del PID %u", numero_bloque);
+        goto finalizar_escritura_swap;
+    }
+
+    respuesta_valida = true;
+
+finalizar_escritura_swap:
     pthread_mutex_unlock(&mutex_comunicacion_swap);
     free(payload);
 
