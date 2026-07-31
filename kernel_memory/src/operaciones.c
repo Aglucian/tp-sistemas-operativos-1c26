@@ -151,17 +151,23 @@ bool registrar_proceso(int pid, const char* path_relativo) {
 }
 
 bool existe_proceso(int pid) {
-    bool coincide_pid(void* elemento) {
-        t_proceso_memoria* proceso =
-            (t_proceso_memoria*) elemento;
+    bool existe = false;
 
-        return proceso->pid == pid;
-    }
-
+    // Bloqueamos mutex
     pthread_mutex_lock(&mutex_procesos);
 
-    bool existe =  list_any_satisfy(procesos, coincide_pid);
-
+    int cant_procesos = list_size(procesos);
+    
+    // Iteramos a mano
+    for (int i = 0; i < cant_procesos; i++) {
+        t_proceso_memoria* proceso = list_get(procesos, i);
+        
+        if (proceso->pid == pid) {
+            existe = true;
+            break;
+        }
+    }
+    // Desbloqueamos mutex
     pthread_mutex_unlock(&mutex_procesos);
 
     return existe;
@@ -1337,41 +1343,38 @@ t_resultado_proceso des_suspender_proceso(int pid) {
     
     // Creamos la nueva tabla de segmentos que volverá a tener t_segmento
     t_list* tabla_segmentos_restaurados = list_create();
-  
-    // Iteramos sobre la tabla actual (que ahora tiene t_segmento_suspendido)
+
     for (int i = 0; i < list_size(proceso->contexto->tabla_segmentos); i++) {
         t_segmento_suspendido* seg_susp = list_get(proceso->contexto->tabla_segmentos, i);
         
-        // 1. Buscamos un hueco libre en la Memoria Principal usando Best/Worst Fit
+        // Buscamos un hueco libre en la Memoria Principal usando Best/Worst Fit
         // El Scheduler solo debería des-suspender si validó que hay espacio sin compactar
         t_hueco* hueco = seleccionar_hueco(seg_susp->tamanio);
         
-        // 2. Armamos el segmento real para RAM
+        // Armamos el segmento real para RAM
         t_segmento* nuevo_seg = malloc(sizeof(t_segmento));
         nuevo_seg->id_segmento = seg_susp->id_segmento;
         nuevo_seg->tamanio = seg_susp->tamanio;
         nuevo_seg->base = hueco->base; 
         
-        // TODO: Tenés que actualizar el t_hueco (restarle el tamaño ocupado o borrarlo si se llenó)
-        // actualizar_espacio_hueco(hueco, seg_susp->tamanio); 
+        actualizar_espacio_hueco(hueco, seg_susp->tamanio); 
 
         uint32_t bytes_restantes = seg_susp->tamanio;
         uint32_t offset = 0;
 
-        // 3. Traemos los datos desde SWAP bloque por bloque
+        // Traemos los datos desde SWAP bloque por bloque
         for (int b = 0; b < list_size(seg_susp->bloques_swap_asignados); b++) {
             // Recuperamos el número de bloque
             int nro_bloque = (int)(intptr_t)list_get(seg_susp->bloques_swap_asignados, b);
             
             uint32_t bytes_a_leer = (bytes_restantes > tamanio_bloque_swap) ? tamanio_bloque_swap : bytes_restantes;
             
-            // Leemos del módulo SWAP (Petición de red)
+            // Leemos del módulo SWAP
             void* buffer_bloque = leer_bloque_de_swap(nro_bloque); 
             
-            // Escribimos en los Memory Sticks (RAM)
+            // Escribimos en los Memory Sticks
             escribir_memoria_global(nuevo_seg->base + offset, buffer_bloque, bytes_a_leer);
             
-            // ¡MUY IMPORTANTE! Marcamos el bloque como libre en tu Bitmap
             liberar_bloque_en_bitmap(nro_bloque);
             
             free(buffer_bloque);
@@ -1382,7 +1385,6 @@ t_resultado_proceso des_suspender_proceso(int pid) {
         // Agregamos el segmento ya restaurado a la lista nueva
         list_add(tabla_segmentos_restaurados, nuevo_seg);
 
-        // Limpiamos la basura administrativa del segmento suspendido
         list_destroy(seg_susp->bloques_swap_asignados);
         free(seg_susp);
     }
@@ -1543,16 +1545,17 @@ void finalizar_proceso_memoria(int pid) {
         return;
     }
 
-    // 2. Liberamos la tabla de segmentos y el espacio físico llamando a la nueva función
+    // Liberamos la tabla de segmentos y el espacio físico llamando a la nueva función
     liberar_segmentos_proceso(proceso);
 
-    // 3. Liberamos la lista de instrucciones
+    // Liberamos la lista de instrucciones
     if (proceso->instrucciones != NULL) {
+        
         // TODO: Asegurate de usar la función correcta si tus instrucciones son char* o structs
         list_destroy_and_destroy_elements(proceso->instrucciones, free);
     }
 
-    // 4. Liberamos el string del path
+    // Liberamos el string del path
     if (proceso->path_instrucciones != NULL) {
         free(proceso->path_instrucciones);
     }
