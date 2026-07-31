@@ -88,9 +88,6 @@ typedef enum {
     ERROR_MEMORIA
 } t_resultado_memoria;
 
-#define OP_SWAP_FREE 0x0605
-#define OP_SWAP_FREE_ACK 0x0606
-
 typedef struct {
     uint32_t pid;
 } __attribute__((packed)) t_free_request;
