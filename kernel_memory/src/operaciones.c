@@ -1373,7 +1373,14 @@ t_resultado_proceso des_suspender_proceso(int pid) {
             uint32_t bytes_a_leer = (bytes_restantes > tamanio_bloque_swap) ? tamanio_bloque_swap : bytes_restantes;
             
             // Leemos del módulo SWAP (Petición de red)
-            void* buffer_bloque = leer_bloque_de_swap(nro_bloque); 
+            uint32_t tamanio_recuperado = 0;
+            void* buffer_bloque = leer_bloque_de_swap(proceso->pid, &tamanio_recuperado);
+
+            if (buffer_bloque == NULL) {
+                return PROCESO_SUSPENDIDO;
+            }
+
+            (void)tamanio_recuperado;
             
             // Escribimos en los Memory Sticks (RAM)
             escribir_memoria_global(nuevo_seg->base + offset, buffer_bloque, bytes_a_leer);
@@ -1427,7 +1434,7 @@ bool escribir_bloque_en_swap(
     memcpy(payload->datos, datos, tamanio);
 
     t_header header = {
-        .opcode = OPCODE_SWAP_WRITE,
+        .opcode = OP_SWAP_SUSPEND,
         .payload_size = payload_size
     };
     t_header respuesta;
@@ -1439,8 +1446,8 @@ bool escribir_bloque_en_swap(
         enviar_todo(swap_conexion_fd, &header, sizeof(header)) &&
         enviar_todo(swap_conexion_fd, payload, payload_size) &&
         recibir_todo(swap_conexion_fd, &respuesta, sizeof(respuesta)) &&
-        respuesta.opcode == OPCODE_ACK &&
-        respuesta.payload_size == 0;
+        respuesta.opcode == OP_SWAP_SUSPEND_ACK &&
+        respuesta.exito == 1;
 
     pthread_mutex_unlock(&mutex_comunicacion_swap);
     free(payload);
@@ -1448,51 +1455,213 @@ bool escribir_bloque_en_swap(
     return respuesta_valida;
 }
 
-void* leer_bloque_de_swap(int nro_bloque) {
-    int cod_op = LEER_BLOQUE;
-    
-    // Bloqueamos el mutex ANTES de empezar a enviar cualquier byte por el socket
+void* leer_bloque_de_swap(int pid, uint32_t* tamanio_recuperado) {
+    enum {
+        OP_SWAP_UNSUSPEND = 0x0603,
+        OP_SWAP_UNSUSPEND_RESULT = 0x0604,
+        TAMANIO_METADATA_UNSUSPEND = sizeof(uint32_t) + sizeof(uint8_t) + sizeof(uint32_t)
+    };
+
+    typedef struct {
+        uint32_t pid;
+    } __attribute__((packed)) t_unsuspend_request;
+
+    const uint32_t max_payload_size = 64U * 1024U * 1024U;
+    void* payload = NULL;
+    void* datos_recuperados = NULL;
+
+    if (tamanio_recuperado == NULL) {
+        return NULL;
+    }
+
+    *tamanio_recuperado = 0;
+
+    if (swap_conexion_fd < 0 || pid <= 0) {
+        return NULL;
+    }
+
+    t_unsuspend_request request = {
+        .pid = (uint32_t)pid
+    };
+
     pthread_mutex_lock(&mutex_comunicacion_swap);
-    
-    // Enviamos la petición completa
-    bool peticion_enviada =
-        enviar_todo(swap_conexion_fd, &cod_op, sizeof(cod_op)) &&
-        enviar_todo(swap_conexion_fd, &nro_bloque, sizeof(nro_bloque));
 
-    if (!peticion_enviada) {
-        log_error(logger, "Error al solicitar el bloque %d a SWAP", nro_bloque);
-        pthread_mutex_unlock(&mutex_comunicacion_swap);
-        return NULL;
-    }
-    
-    // Reservamos la memoria
-    void* buffer_bloque = malloc(tamanio_bloque_swap);
-
-    if (buffer_bloque == NULL) {
-        log_error(logger, "No se pudo reservar el buffer para leer el bloque %d", nro_bloque);
-        pthread_mutex_unlock(&mutex_comunicacion_swap);
-        return NULL;
-    }
-    
-    // Esperamos la respuesta
-    if (!recibir_todo(
+    if (swap_conexion_fd < 0 ||
+        !enviar_mensaje(
             swap_conexion_fd,
-            buffer_bloque,
-            tamanio_bloque_swap)) {
-        log_error(logger, "Error al recibir el bloque %d desde SWAP. Se desconectó o falló la red.", nro_bloque);
-        free(buffer_bloque);
-        
-        
-        pthread_mutex_unlock(&mutex_comunicacion_swap);
-        return NULL; 
+            OP_SWAP_UNSUSPEND,
+            &request,
+            sizeof(request))) {
+
+        log_error(logger, "Error al solicitar la desuspensión del PID %d a SWAP", pid);
+        goto finalizar;
     }
-    
-    // La transacción terminó con éxito, liberamos el semáforo para que otro hilo pueda usar el socket
+
+    t_header header;
+
+    if (!recibir_todo(swap_conexion_fd, &header, sizeof(header))) {
+        log_error(logger, "Error al recibir la respuesta de desuspensión del PID %d desde SWAP", pid);
+        goto finalizar;
+    }
+
+    if (header.opcode != OP_SWAP_UNSUSPEND_RESULT ||
+        header.payload_size < TAMANIO_METADATA_UNSUSPEND ||
+        header.payload_size > max_payload_size) {
+
+        log_error(logger,
+            "Respuesta de desuspensión inválida para PID %d: opcode=0x%04X payload_size=%u",
+            pid,
+            header.opcode,
+            header.payload_size);
+        goto finalizar;
+    }
+
+    payload = malloc(header.payload_size);
+
+    if (payload == NULL) {
+        log_error(logger, "No se pudo reservar el payload de desuspensión del PID %d", pid);
+        goto finalizar;
+    }
+
+    if (!recibir_todo(swap_conexion_fd, payload, header.payload_size)) {
+        log_error(logger, "No se pudo recibir el payload de desuspensión del PID %d", pid);
+        goto finalizar;
+    }
+
+    uint32_t pid_respuesta;
+    uint8_t exito;
+    uint32_t tamanio;
+    uint8_t* bytes_payload = payload;
+
+    memcpy(&pid_respuesta, bytes_payload, sizeof(pid_respuesta));
+    memcpy(&exito, bytes_payload + sizeof(pid_respuesta), sizeof(exito));
+    memcpy(
+        &tamanio,
+        bytes_payload + sizeof(pid_respuesta) + sizeof(exito),
+        sizeof(tamanio));
+
+    if (pid_respuesta != (uint32_t)pid || (exito != 0 && exito != 1)) {
+        log_error(logger, "Contenido inválido en la respuesta de desuspensión del PID %d", pid);
+        goto finalizar;
+    }
+
+    if (exito == 0) {
+        if (tamanio != 0 || header.payload_size != TAMANIO_METADATA_UNSUSPEND) {
+            log_error(logger, "Respuesta negativa inválida de desuspensión para PID %d", pid);
+            goto finalizar;
+        }
+
+        log_warning(logger, "SWAP no encontró el PID %d para desuspender", pid);
+        goto finalizar;
+    }
+
+    if (tamanio == 0 ||
+        tamanio > UINT32_MAX - TAMANIO_METADATA_UNSUSPEND ||
+        header.payload_size != TAMANIO_METADATA_UNSUSPEND + tamanio) {
+
+        log_error(logger, "Tamaño inválido en la respuesta de desuspensión del PID %d", pid);
+        goto finalizar;
+    }
+
+    datos_recuperados = malloc(tamanio);
+
+    if (datos_recuperados == NULL) {
+        log_error(logger, "No se pudo reservar el buffer recuperado del PID %d", pid);
+        goto finalizar;
+    }
+
+    memcpy(datos_recuperados, bytes_payload + TAMANIO_METADATA_UNSUSPEND, tamanio);
+    *tamanio_recuperado = tamanio;
+
+finalizar:
+    free(payload);
     pthread_mutex_unlock(&mutex_comunicacion_swap);
-    
-    log_info(logger, "Bloque %d leído correctamente desde SWAP", nro_bloque);
-    
-    return buffer_bloque;
+    return datos_recuperados;
+}
+
+bool liberar_proceso_en_swap(uint32_t pid) {
+    if (pid == 0 || swap_conexion_fd < 0) {
+        log_error(logger, "No se puede liberar el PID %u en SWAP: conexión o PID inválido", pid);
+        return false;
+    }
+
+    t_free_request request = {
+        .pid = pid
+    };
+    uint8_t payload[sizeof(t_free_ack)];
+    bool resultado = false;
+
+    pthread_mutex_lock(&mutex_comunicacion_swap);
+
+    if (swap_conexion_fd < 0 ||
+        !enviar_mensaje(
+            swap_conexion_fd,
+            OP_SWAP_FREE,
+            &request,
+            sizeof(request))) {
+
+        log_error(logger, "Error de red al enviar OP_SWAP_FREE para el PID %u", pid);
+        goto finalizar_free;
+    }
+
+    t_header header;
+
+    if (!recibir_todo(swap_conexion_fd, &header, sizeof(header))) {
+        log_error(logger, "Error de red al recibir OP_SWAP_FREE_ACK para el PID %u", pid);
+        goto finalizar_free;
+    }
+
+    if (header.payload_size != sizeof(t_free_ack)) {
+        log_error(logger,
+            "Payload incorrecto en OP_SWAP_FREE_ACK para PID %u: %u bytes",
+            pid,
+            header.payload_size);
+        goto finalizar_free;
+    }
+
+    if (!recibir_todo(swap_conexion_fd, payload, sizeof(payload))) {
+        log_error(logger, "Error de red al recibir el payload de OP_SWAP_FREE_ACK para el PID %u", pid);
+        goto finalizar_free;
+    }
+
+    if (header.opcode != OP_SWAP_FREE_ACK) {
+        log_error(logger,
+            "Opcode incorrecto al liberar PID %u en SWAP: 0x%04X",
+            pid,
+            header.opcode);
+        goto finalizar_free;
+    }
+
+    uint32_t pid_respuesta;
+    uint8_t exito;
+
+    memcpy(&pid_respuesta, payload, sizeof(pid_respuesta));
+    memcpy(&exito, payload + sizeof(pid_respuesta), sizeof(exito));
+
+    if (pid_respuesta != pid) {
+        log_error(logger,
+            "PID distinto en OP_SWAP_FREE_ACK: esperado=%u recibido=%u",
+            pid,
+            pid_respuesta);
+        goto finalizar_free;
+    }
+
+    if (exito != 0 && exito != 1) {
+        log_error(logger, "Valor de exito inválido en OP_SWAP_FREE_ACK para PID %u: %u", pid, exito);
+        goto finalizar_free;
+    }
+
+    if (exito == 0) {
+        log_warning(logger, "SWAP no encontró bloques asociados al PID %u", pid);
+        goto finalizar_free;
+    }
+
+    log_info(logger, "SWAP liberó los bloques asociados al PID %u", pid);
+    resultado = true;
+
+finalizar_free:
+    pthread_mutex_unlock(&mutex_comunicacion_swap);
+    return resultado;
 }
 
 void liberar_bloque_en_bitmap(int nro_bloque) {
@@ -1548,6 +1717,12 @@ void finalizar_proceso_memoria(int pid) {
     if (proceso == NULL) {
         log_error(logger, "Se intentó finalizar el proceso %d, pero no existe en memoria.", pid);
         return;
+    }
+
+    if (proceso->suspendido && !liberar_proceso_en_swap((uint32_t)pid)) {
+        log_warning(logger,
+            "La limpieza local del PID %d continuará aunque SWAP no haya liberado bloques",
+            pid);
     }
 
     // 2. Liberamos la tabla de segmentos y el espacio físico llamando a la nueva función
