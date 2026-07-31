@@ -1,4 +1,5 @@
 #include "utilidades.h"
+#include "socket.h"
 
 // =============================================================================
 //  DEPRECADO — wrappers que delegan a comunicacion_utils.

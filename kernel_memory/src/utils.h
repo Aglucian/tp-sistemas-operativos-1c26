@@ -2,6 +2,7 @@
 #define KERNEL_MEMORY_H_
 
 #include <utils/herramientas.h>
+#include <utils/socket.h>
 
 typedef struct 
 {

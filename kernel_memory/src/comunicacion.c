@@ -487,24 +487,3 @@ bool recibir_mensaje_cpu(int socket_cpu,uint32_t* opcode,void** payload,uint32_t
     return true;
 }
 
-bool enviar_mensaje(int socket,uint32_t opcode,const void* payload,uint32_t payload_size) {
-    if (payload_size > 0 && payload == NULL) {
-        return false;
-    }
-
-    t_header header = {
-        .opcode = opcode,
-        .payload_size = payload_size
-    };
-
-    if (!enviar_todo(socket, &header, sizeof(header))) {
-        return false;
-    }
-
-    if (payload_size == 0) {
-        return true;
-    }
-
-    return enviar_todo(socket, payload, payload_size);
-}
-

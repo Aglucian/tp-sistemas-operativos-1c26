@@ -1,4 +1,7 @@
 #include "herramientas.h"
+#include "comunicacion_utils.h"
+#include <stdio.h>
+#include <stdlib.h>
 
 t_log* iniciar_logger(char* ruta, char* modulo)
 {
