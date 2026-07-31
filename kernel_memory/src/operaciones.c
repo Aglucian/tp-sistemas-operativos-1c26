@@ -559,6 +559,10 @@ t_list* obtener_todos_los_segmentos(void) {
     for (int i = 0; i < list_size(procesos); i++) {
         t_proceso_memoria* proceso = list_get(procesos, i);
 
+        if (proceso->suspendido) {
+            continue;
+        }
+
         list_add_all(
             segmentos,
             proceso->contexto->tabla_segmentos
