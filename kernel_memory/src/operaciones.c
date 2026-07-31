@@ -2,6 +2,7 @@
 #include "comunicacion.h"
 #include "utils.h"
 #include <commons/string.h>
+#include <limits.h>
 
 t_bitarray* bitmap_swap = NULL;
 void* bitmap_buffer = NULL;
@@ -1788,4 +1789,89 @@ bool atender_guardado_contexto(int socket_cpu,const void* payload,uint32_t paylo
 
     log_info(logger, "## Contexto guardado para PID: %u", pid);
     return enviar_mensaje(socket_cpu, OPCODE_ACK, NULL, 0);
+}
+
+bool atender_solicitud_tabla_segmentos(int socket_cpu,const void* payload,uint32_t payload_size) {
+    if (socket_cpu < 0 || payload == NULL || payload_size != sizeof(uint32_t)) {
+        log_error(logger, "Solicitud de tabla de segmentos invalida");
+        return false;
+    }
+
+    uint32_t pid;
+    memcpy(&pid, payload, sizeof(pid));
+
+    if (pid > INT_MAX) {
+        log_error(logger, "PID invalido para solicitar tabla de segmentos: %u", pid);
+        return false;
+    }
+
+    const uint32_t tamanio_cabecera = sizeof(uint32_t) * 2;
+    const uint32_t tamanio_segmento = sizeof(uint32_t) * 3;
+    uint32_t cantidad = 0;
+    uint32_t tamanio_respuesta;
+    void* respuesta = NULL;
+
+    pthread_mutex_lock(&mutex_procesos);
+
+    t_proceso_memoria* proceso = buscar_proceso_por_pid((int) pid);
+
+    if (proceso != NULL &&
+        !proceso->suspendido &&
+        proceso->contexto != NULL &&
+        proceso->contexto->tabla_segmentos != NULL) {
+
+        cantidad = (uint32_t) list_size(proceso->contexto->tabla_segmentos);
+    }
+
+    if (cantidad > (UINT32_MAX - tamanio_cabecera) / tamanio_segmento) {
+        log_error(logger, "La tabla de segmentos del PID %u es demasiado grande", pid);
+        pthread_mutex_unlock(&mutex_procesos);
+        return false;
+    }
+
+    tamanio_respuesta = tamanio_cabecera + cantidad * tamanio_segmento;
+    respuesta = malloc(tamanio_respuesta);
+
+    if (respuesta == NULL) {
+        log_error(logger, "No se pudo reservar la respuesta de tabla de segmentos del PID %u", pid);
+        pthread_mutex_unlock(&mutex_procesos);
+        return false;
+    }
+
+    uint32_t offset = 0;
+    memcpy((uint8_t*) respuesta + offset, &pid, sizeof(pid));
+    offset += sizeof(pid);
+    memcpy((uint8_t*) respuesta + offset, &cantidad, sizeof(cantidad));
+    offset += sizeof(cantidad);
+
+    for (uint32_t i = 0; i < cantidad; i++) {
+        t_segmento* segmento = list_get(proceso->contexto->tabla_segmentos, (int) i);
+
+        if (segmento == NULL || segmento->id_segmento < 0) {
+            log_error(logger, "Segmento invalido en la tabla del PID %u", pid);
+            free(respuesta);
+            pthread_mutex_unlock(&mutex_procesos);
+            return false;
+        }
+
+        uint32_t segment_id = (uint32_t) segmento->id_segmento;
+        memcpy((uint8_t*) respuesta + offset, &segment_id, sizeof(segment_id));
+        offset += sizeof(segment_id);
+        memcpy((uint8_t*) respuesta + offset, &segmento->base, sizeof(segmento->base));
+        offset += sizeof(segmento->base);
+        memcpy((uint8_t*) respuesta + offset, &segmento->tamanio, sizeof(segmento->tamanio));
+        offset += sizeof(segmento->tamanio);
+    }
+
+    pthread_mutex_unlock(&mutex_procesos);
+
+    bool enviado = enviar_mensaje(
+        socket_cpu,
+        OPCODE_SEGMENT_TABLE,
+        respuesta,
+        tamanio_respuesta
+    );
+
+    free(respuesta);
+    return enviado;
 }

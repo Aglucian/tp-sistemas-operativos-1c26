@@ -302,6 +302,9 @@ bool atender_peticion_cpu(uint32_t cod_op,const void* payload,uint32_t payload_s
         case OPCODE_SAVE_CONTEXT:
             return atender_guardado_contexto(socket_actual, payload, payload_size);
 
+        case OPCODE_SEGMENT_TABLE:
+            return atender_solicitud_tabla_segmentos(socket_actual, payload, payload_size);
+
         default:
             log_error(logger, "CPU envió un opcode desconocido: %d", cod_op);
             return false;

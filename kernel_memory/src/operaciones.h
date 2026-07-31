@@ -151,5 +151,6 @@ t_list* obtener_lista_instrucciones(char* path_relativo);
 bool atender_fetch_instruccion(int socket_cpu,const void* payload,uint32_t payload_size);
 bool atender_solicitud_contexto(int socket_cpu,const void* payload,uint32_t payload_size);
 bool atender_guardado_contexto(int socket_cpu,const void* payload,uint32_t payload_size);
+bool atender_solicitud_tabla_segmentos(int socket_cpu,const void* payload,uint32_t payload_size);
 
 #endif
