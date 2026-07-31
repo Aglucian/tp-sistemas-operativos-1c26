@@ -125,9 +125,12 @@ typedef enum {
     OPCODE_KM_MS_READ_RSP = 0x0502,
     OPCODE_KM_MS_WRITE = 0x0503,
     // entre kernel memory y SWAP
-    OPCODE_SWAP_WRITE = 0x0601,
-    OPCODE_SWAP_READ = 0x0602,
-    OPCODE_SWAP_READ_RSP = 0x0603,
+    OP_SWAP_SUSPEND = 0x0601,
+    OP_SWAP_SUSPEND_ACK  = 0x0602,
+    OP_SWAP_UNSUSPEND = 0x0603,
+    OP_SWAP_UNSUSPEND_RESULT = 0x0604,
+    OP_SWAP_FREE =    0x0605,
+    OP_SWAP_FREE_ACK = 0x0606,
     // entre kernel memory y cpu
     OPCODE_MS_WRITE = 0x0403,
     OPCODE_MS_READ_RSP = 0x0402,

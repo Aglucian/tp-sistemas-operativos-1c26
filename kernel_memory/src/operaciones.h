@@ -88,6 +88,20 @@ typedef enum {
     ERROR_MEMORIA
 } t_resultado_memoria;
 
+typedef struct {
+    uint32_t pid;
+} __attribute__((packed)) t_free_request;
+
+typedef struct {
+    uint32_t pid;
+    uint8_t exito;
+} __attribute__((packed)) t_free_ack;
+
+_Static_assert(sizeof(t_free_request) == 4,
+    "t_free_request debe ocupar exactamente 4 bytes");
+_Static_assert(sizeof(t_free_ack) == 5,
+    "t_free_ack debe ocupar exactamente 5 bytes");
+
 // Bitmap para saber los bloques que estan ocupados en SWAP
 extern t_bitarray* bitmap_swap;
 extern void* bitmap_buffer;
@@ -96,7 +110,8 @@ extern uint32_t cantidad_total_bloques_swap;
 void inicializar_bitmap_swap(uint32_t tamano_total_swap, uint32_t tamano_bloque);
 void liberar_bloque_swap(int indice_bloque);
 bool escribir_bloque_en_swap(uint32_t numero_bloque, const void* datos, uint32_t tamanio);
-void* leer_bloque_de_swap(int nro_bloque);
+void* leer_bloque_de_swap(int pid, uint32_t* tamanio_recuperado);
+bool liberar_proceso_en_swap(uint32_t pid);
 int buscar_y_ocupar_bloque_libre_en_bitmap();
 void destruir_bitmap_swap();
 
