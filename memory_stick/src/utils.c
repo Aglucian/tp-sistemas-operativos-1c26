@@ -114,14 +114,21 @@ void atender_operaciones_memoria(
                     break;
                 }
 
-                uint32_t payload_respuesta = sizeof(uint32_t) + tamanio;
+                bool es_lectura_kernel_memory =
+                    header.opcode == OPCODE_KM_MS_READ;
+                uint32_t offset_datos =
+                    es_lectura_kernel_memory ? sizeof(uint32_t) : 0;
+                uint32_t payload_respuesta = offset_datos + tamanio;
                 void* buffer_lectura = malloc(payload_respuesta);
                 validar_recurso(buffer_lectura, "Buffer lectura", "malloc");
 
-                memcpy(buffer_lectura, &tamanio, sizeof(tamanio));
+                if (es_lectura_kernel_memory) {
+                    memcpy(buffer_lectura, &tamanio, sizeof(tamanio));
+                }
+
                 pthread_mutex_lock(mutex_memoria);
                 memcpy(
-                    (uint8_t*)buffer_lectura + sizeof(tamanio),
+                    (uint8_t*)buffer_lectura + offset_datos,
                     (uint8_t*)memoria_principal + direccion_fisica,
                     tamanio
                 );
