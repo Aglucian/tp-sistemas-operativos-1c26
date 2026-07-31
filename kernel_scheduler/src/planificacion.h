@@ -21,6 +21,7 @@ typedef enum {
 
 typedef struct {
     int pid;
+    char* path;
     t_estado estado;
     int prioridad_actual;
     int prioridad_inicial;

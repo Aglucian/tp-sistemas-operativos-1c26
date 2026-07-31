@@ -1,8 +1,81 @@
 #include "planificacion.h"
 #include "comunicacion.h"
 
+static bool registrar_proceso_en_kernel_memory(t_pcb* proceso) {
+    if (proceso == NULL || proceso->path == NULL) {
+        return false;
+    }
+
+    size_t path_length = strlen(proceso->path);
+
+    if (path_length == 0 ||
+        path_length > UINT32_MAX - sizeof(t_crear_proceso)) {
+
+        log_error(logger,
+            "## PID %d - Path inválido para crear el proceso en Kernel Memory",
+            proceso->pid);
+        return false;
+    }
+
+    uint32_t payload_size = (uint32_t)sizeof(t_crear_proceso) + (uint32_t)path_length;
+    t_crear_proceso* mensaje = malloc(payload_size);
+
+    if (mensaje == NULL) {
+        log_error(logger,
+            "## PID %d - Sin memoria para serializar OPCODE_CREATE_PROCESS",
+            proceso->pid);
+        return false;
+    }
+
+    mensaje->pid = (uint32_t)proceso->pid;
+    mensaje->prioridad = (uint32_t)proceso->prioridad_inicial;
+    mensaje->path_length = (uint32_t)path_length;
+    memcpy(mensaje->path, proceso->path, path_length);
+
+    t_respuesta_memoria respuesta = consultar_memoria(
+        OPCODE_CREATE_PROCESS,
+        mensaje,
+        payload_size);
+
+    free(mensaje);
+
+    bool alta_confirmada =
+        respuesta.opcode == OP_ACK &&
+        respuesta.tamanio == 0;
+
+    if (!alta_confirmada) {
+        log_error(logger,
+            "## PID %d - Kernel Memory rechazó CREATE_PROCESS: opcode=0x%04X payload_size=%u",
+            proceso->pid,
+            respuesta.opcode,
+            respuesta.tamanio);
+    }
+
+    free(respuesta.payload);
+    return alta_confirmada;
+}
+
 void crear_proceso(char* path, int prioridad) {
+    if (path == NULL) {
+        log_error(logger, "No se puede crear un proceso sin path");
+        return;
+    }
+
     t_pcb* nuevo_proceso = malloc(sizeof(t_pcb));
+
+    if (nuevo_proceso == NULL) {
+        log_error(logger, "No se pudo reservar memoria para crear el proceso");
+        return;
+    }
+
+    nuevo_proceso->path = strdup(path);
+
+    if (nuevo_proceso->path == NULL) {
+        log_error(logger, "No se pudo copiar el path del nuevo proceso");
+        free(nuevo_proceso);
+        return;
+    }
+
     pthread_mutex_lock(&mutex_init_procesos);
     nuevo_proceso->pid = init_procesos++;
     pthread_mutex_unlock(&mutex_init_procesos);
@@ -26,6 +99,17 @@ void* planificador_largo_plazo(void* args) {
         pthread_mutex_lock(&mutex_cola_new);
         t_pcb* proceso = list_remove(cola_new, 0);
         pthread_mutex_unlock(&mutex_cola_new);
+
+        if (!registrar_proceso_en_kernel_memory(proceso)) {
+            pthread_mutex_lock(&mutex_cola_new);
+            list_add(cola_new, proceso);
+            pthread_mutex_unlock(&mutex_cola_new);
+
+            log_error(logger,
+                "## PID %d - Permanece en NEW porque no fue registrado en Kernel Memory",
+                proceso->pid);
+            continue;
+        }
 
         cambiar_estado_proceso(proceso, READY);
         encolar_proceso_en_ready(proceso);
@@ -128,6 +212,7 @@ void finalizar_proceso(t_pcb* proceso, char* motivo) {
     cambiar_estado_proceso(proceso, EXIT_PROCESS);
     log_info(logger, "## (%d) finalizó su ejecución con motivo de %s", proceso->pid, motivo);
 
+    free(proceso->path);
     free(proceso);
 
     dessuspender_proceso();
