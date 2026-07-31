@@ -143,10 +143,99 @@ typedef struct {
 
 // IO
 
+#define OPCODE_IO_STDIN          0x0701
+#define OPCODE_IO_STDIN_RSP      0x0702
+#define OPCODE_IO_STDOUT         0x0703
+#define OPCODE_IO_SLEEP          0x0704
+
+typedef struct {
+    uint32_t pid;
+    uint32_t tamanio_a_leer;
+} __attribute__((packed)) t_io_stdin;
+
+typedef struct {
+    uint32_t tamanio_leido;
+    uint8_t  datos[];
+} __attribute__((packed)) t_io_stdin_respuesta;
+
+typedef struct {
+    uint32_t pid;
+    uint32_t tamanio;
+    uint8_t  datos[];
+} __attribute__((packed)) t_io_stdout;
+
+typedef struct {
+    uint32_t pid;
+    uint32_t tiempo_ms;
+} __attribute__((packed)) t_io_sleep;
+
+typedef struct {
+    char tipo[MAX_IO_TYPE_LEN];
+    int socket;
+    bool ocupada;
+    t_pcb* proceso_actual;
+    uint32_t direccion_stdin;
+} t_io;
+
 
 // Syscalls
 
+#define OPCODE_SYSCALL_MUTEX_CREATE  0x0801
+#define OPCODE_SYSCALL_MUTEX_LOCK    0x0802
+#define OPCODE_SYSCALL_MUTEX_UNLOCK  0x0803
+#define OPCODE_SYSCALL_MEM_ALLOC     0x0804
+#define OPCODE_SYSCALL_MEM_FREE      0x0805
+#define OPCODE_SYSCALL_SLEEP         0x0806
+#define OPCODE_SYSCALL_STDOUT        0x0807
+#define OPCODE_SYSCALL_STDIN         0x0808
 #define OPCODE_SYSCALL_INIT_PROC     0x0809
+#define OPCODE_SYSCALL_EXIT          0x080A
+
+typedef struct {
+    uint32_t pid;
+    uint32_t nombre_length;
+    char     nombre[];
+} __attribute__((packed)) t_syscall_mutex_create;
+
+typedef struct {
+    uint32_t pid;
+    uint32_t nombre_length;
+    char     nombre[];
+} __attribute__((packed)) t_syscall_mutex_lock;
+
+typedef struct {
+    uint32_t pid;
+    uint32_t nombre_length;
+    char     nombre[];
+} __attribute__((packed)) t_syscall_mutex_unlock;
+
+typedef struct {
+    uint32_t pid;
+    uint32_t segment_id;
+    uint32_t tamanio;
+} __attribute__((packed)) t_syscall_mem_alloc;
+
+typedef struct {
+    uint32_t pid;
+    uint32_t segment_id;
+} __attribute__((packed)) t_syscall_mem_free;
+
+typedef struct {
+    uint32_t pid;
+    uint32_t tiempo_ms;
+} __attribute__((packed)) t_syscall_sleep;
+
+typedef struct {
+    uint32_t pid;
+    uint32_t direccion_logica;
+    uint32_t tamanio;
+} __attribute__((packed)) t_syscall_stdout;
+
+typedef struct {
+    uint32_t pid;
+    uint32_t direccion_logica;
+    uint32_t tamanio;
+} __attribute__((packed)) t_syscall_stdin;
 
 typedef struct {
     uint32_t pid_hijo;
@@ -155,10 +244,18 @@ typedef struct {
     char     path[];
 } __attribute__((packed)) t_syscall_init_proc;
 
+typedef struct {
+    uint32_t pid;
+} __attribute__((packed)) t_syscall_exit;
+
 extern t_list* cpus;
+extern t_list* ios;
+extern t_list* cola_block;
 extern int conexion_kernel_memory;
 extern pthread_mutex_t mutex_cpus;
+extern pthread_mutex_t mutex_ios;
 extern pthread_mutex_t mutex_kernel_memory;
+extern pthread_mutex_t mutex_cola_block;
 extern sem_t sem_respuesta_memoria;
 
 void* servidor_cpu(void* arg);
@@ -169,5 +266,9 @@ void liberar_cpu(t_cpu* cpu);
 void* escuchar_kernel_memory(void* arg);
 bool es_notificacion(uint32_t opcode);
 void  manejar_notificacion(uint32_t opcode, void* payload);
+void* servidor_io(void* arg);
+void* manejar_io(void* arg);
+t_io* buscar_io_libre(char* tipo, t_pcb* proceso);
+t_respuesta_memoria consultar_memoria(uint32_t opcode, void* payload, uint32_t size);
 
 #endif

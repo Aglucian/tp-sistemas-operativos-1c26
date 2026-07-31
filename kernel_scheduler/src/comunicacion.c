@@ -44,6 +44,48 @@ void* servidor_cpu(void* arg){
     }
 }
 
+void* servidor_io (void* arg) {
+    uint32_t opcode;
+    void* payload;
+    uint32_t tamanio_payload;
+    int socket_servidor = crear_servidor(config_kernel_scheduler.puerto_io, logger);
+
+    while(1) {
+        int socket_io = accept(socket_servidor, NULL, NULL);
+        recibir_mensaje(socket_io, &opcode, &payload, &tamanio_payload);
+
+        if (opcode != OP_HANDSHAKE_IO) {
+            log_error(logger, "Handshake inesperado de IO: 0x%04X", opcode);
+            free(payload);
+            close(socket_io);
+            continue;
+        }
+
+        enviar_mensaje(socket_io, OP_ACK, NULL, 0); 
+
+        t_io* io = malloc(sizeof(t_io));
+        t_io_identificacion* io_identificacion = (t_io_identificacion*) payload;
+        
+        strcpy(io->tipo, io_identificacion->tipo);
+        io->socket = socket_io;
+        io->ocupada = false;
+        io->proceso_actual = NULL;
+
+        pthread_mutex_lock(&mutex_ios);
+        list_add(ios, io);
+        pthread_mutex_unlock(&mutex_ios);
+
+        log_info(logger, "## IO %s Conectada", io->tipo);
+
+        pthread_t thread_io;
+        pthread_create(&thread_io, NULL, (void*) manejar_io, io);
+
+        pthread_detach(thread_io);
+
+        free(payload);
+    }
+}
+
 void* escuchar_kernel_memory(void* arg) {
     uint32_t opcode, tamanio_payload;
     void* payload;
@@ -140,6 +182,101 @@ void* manejar_cpu(void* arg) {
     return NULL;
 }
 
+t_io* buscar_io_libre(char* tipo, t_pcb* proceso) {
+    pthread_mutex_lock(&mutex_ios);
+    for (int i =0; i < list_size(ios); i++) {
+        t_io* io = list_get(ios, i);
+        if (strcmp(io->tipo, tipo) == 0 && !io->ocupada) {
+            io->ocupada = true;
+            io->proceso_actual = proceso;
+            pthread_mutex_unlock(&mutex_ios);
+            return io;
+        }
+    }
+    pthread_mutex_unlock(&mutex_ios);
+    return NULL;
+}
+
+void* manejar_io(void* arg) {
+    t_io* io = (t_io*) arg;
+    while (1) {
+        uint32_t opcode, tamanio;
+        void* payload;
+        if (recibir_mensaje(io->socket, &opcode, &payload, &tamanio) <= 0) {
+            log_info(logger, "## IO %s Desconectada", io->tipo);
+            pthread_mutex_lock(&mutex_ios);
+            list_remove_element(ios, io);
+            pthread_mutex_unlock(&mutex_ios);
+            close(io->socket);
+            free(io);
+            break;
+        }
+
+        t_pcb* proceso = io->proceso_actual;
+
+        if (proceso == NULL) {
+            log_warning(logger, "IO %s notificó sin proceso asignado", io->tipo);
+            free(payload);
+            continue;
+        }
+
+        if (opcode == OPCODE_IO_STDIN_RSP) {
+            t_io_stdin_respuesta* rsp = (t_io_stdin_respuesta*) payload;
+
+            uint32_t size = sizeof(uint32_t) * 3 + rsp->tamanio_leido;
+            void* buffer = malloc(size);
+            uint32_t offset = 0;
+            memcpy((char*)buffer + offset, &proceso->pid, sizeof(uint32_t));
+            offset += sizeof(uint32_t);
+            memcpy((char*)buffer + offset, &io->direccion_stdin, sizeof(uint32_t));
+            offset += sizeof(uint32_t);
+            memcpy((char*)buffer + offset, &rsp->tamanio_leido, sizeof(uint32_t));
+            offset += sizeof(uint32_t);
+            memcpy((char*)buffer + offset, rsp->datos, rsp->tamanio_leido);
+
+            t_respuesta_memoria respuesta = consultar_memoria(OPCODE_WRITE_MEMORY, buffer, size);
+            free(respuesta.payload);
+            free(buffer);
+        }
+
+        pthread_mutex_lock(&mutex_cola_block);
+        bool sigue_bloqueado = buscar_en_cola_por_pid(cola_block, proceso->pid) != NULL;
+        if (sigue_bloqueado) {
+            list_remove_element(cola_block, proceso);
+        }
+        pthread_mutex_unlock(&mutex_cola_block);
+
+        pthread_mutex_lock(&mutex_ios);
+        io->ocupada = false;
+        io->proceso_actual = NULL;
+        pthread_mutex_unlock(&mutex_ios);
+
+        if (sigue_bloqueado) {
+            log_info(logger, "## (%d) finalizó IO y pasa a READY", proceso->pid);
+
+            cambiar_estado_proceso(proceso, READY);
+            encolar_proceso_en_ready(proceso);
+        } else {
+            pthread_mutex_lock(&mutex_cola_susp_block);
+            list_remove_element(cola_susp_block, proceso);
+            pthread_mutex_unlock(&mutex_cola_susp_block);
+
+            log_info(logger, "## (%d) finalizó IO y pasa a SUSP. READY", proceso->pid);
+            cambiar_estado_proceso(proceso, SUSPENDED_READY);
+            
+            pthread_mutex_lock(&mutex_cola_susp_ready);
+            list_add(cola_susp_ready, proceso);
+            pthread_mutex_unlock(&mutex_cola_susp_ready);
+        }
+
+        free(payload);
+
+        // TODO: si había un proceso esperando esta IO, asignárselo ahora
+    }
+
+    return NULL;
+}
+
 void atender_syscall(t_cpu* cpu, t_pcb* proceso) {
     uint32_t opcode, tamanio_payload;
     void* payload;
@@ -167,11 +304,7 @@ void atender_syscall(t_cpu* cpu, t_pcb* proceso) {
 
         t_eliminar_segmento mensaje = { .pid = syscall_mem_free->pid, .segment_id = syscall_mem_free->segment_id};
 
-        pthread_mutex_lock(&mutex_kernel_memory);
-        enviar_mensaje(conexion_kernel_memory, OPCODE_DELETE_SEGMENT, &mensaje, sizeof(mensaje));
-        sem_wait(&sem_respuesta_memoria);
-        t_respuesta_memoria respuesta = respuesta_memoria;
-        pthread_mutex_unlock(&mutex_kernel_memory);
+        t_respuesta_memoria respuesta = consultar_memoria(OPCODE_DELETE_SEGMENT, &mensaje, sizeof(mensaje));
 
         if (respuesta.opcode != OP_ACK) {
             log_error(logger, "Memory no confirmo el MEM_FREE del PID %d", proceso->pid);
@@ -189,11 +322,7 @@ void atender_syscall(t_cpu* cpu, t_pcb* proceso) {
 
         t_crear_segmento mensaje = { .pid = syscall_mem_alloc->pid, .segment_id = syscall_mem_alloc->segment_id, .tamanio = syscall_mem_alloc->tamanio};
 
-        pthread_mutex_lock(&mutex_kernel_memory);
-        enviar_mensaje(conexion_kernel_memory, OPCODE_CREATE_SEGMENT, &mensaje, sizeof(mensaje));
-        sem_wait(&sem_respuesta_memoria);
-        t_respuesta_memoria respuesta = respuesta_memoria;
-        pthread_mutex_unlock(&mutex_kernel_memory);
+        t_respuesta_memoria respuesta = consultar_memoria(OPCODE_CREATE_SEGMENT, &mensaje, sizeof(mensaje));
 
         if (respuesta.opcode == OP_ACK) {
             free(respuesta.payload);
@@ -206,6 +335,78 @@ void atender_syscall(t_cpu* cpu, t_pcb* proceso) {
         }
         break;
     }
+
+    case OPCODE_SYSCALL_SLEEP: {
+        t_syscall_sleep* syscall_sleep = (t_syscall_sleep*) payload;
+        log_info(logger, "## (%d) - Solicitó syscall: SLEEP", proceso->pid);
+
+        liberar_cpu(cpu);
+
+        bloquear_proceso(proceso);
+
+        t_io* io =  buscar_io_libre("SLEEP", proceso);
+        if (io != NULL) {
+            t_io_sleep mensaje = {.pid = proceso->pid, .tiempo_ms = syscall_sleep->tiempo_ms};
+            enviar_mensaje(io->socket, OPCODE_IO_SLEEP, &mensaje, sizeof(mensaje));
+        } else {
+            // TODO: no hay IO SLEEP libre → encolar el proceso a esperar
+            log_warning(logger, "No hay IO SLEEP libre para PID %d", proceso->pid);
+        }
+        break;
+    }
+
+    case OPCODE_SYSCALL_STDOUT: {
+        t_syscall_stdout* syscall_stdout = (t_syscall_stdout*) payload;
+        log_info(logger, "## (%d) - Solicitó syscall: STDOUT", proceso->pid);
+
+        liberar_cpu(cpu);
+        bloquear_proceso(proceso);
+
+        t_leer_memoria pedido = { .pid = syscall_stdout->pid, .direccion_logica = syscall_stdout->direccion_logica, .tamanio = syscall_stdout->tamanio};
+        t_respuesta_memoria respuesta = consultar_memoria(OPCODE_READ_MEMORY, &pedido, sizeof(pedido));
+
+        t_leer_memoria_respuesta* datos = (t_leer_memoria_respuesta*) respuesta.payload;
+
+        t_io* io = buscar_io_libre("STDOUT", proceso);
+        if (io != NULL) {
+            uint32_t size = sizeof(uint32_t) * 2 + datos->tamanio;
+            void* buffer = malloc(size);
+            uint32_t offset = 0;
+            memcpy(buffer + offset, &proceso->pid, sizeof(uint32_t));
+            offset += sizeof(uint32_t);
+            memcpy(buffer + offset, &datos->tamanio, sizeof(uint32_t));
+            offset += sizeof(uint32_t);
+            memcpy(buffer + offset, datos->datos, datos->tamanio);
+            enviar_mensaje(io->socket, OPCODE_IO_STDOUT, buffer, size);
+            free(buffer);
+        } else {
+            // TODO: cola de espera de IO STDOUT
+            log_warning(logger, "No hay IO STDOUT libre para PID %d", proceso->pid);
+        }
+
+        free(respuesta.payload);
+        break;
+    }
+
+    case OPCODE_SYSCALL_STDIN: {
+        t_syscall_stdin* syscall_stdin = (t_syscall_stdin*) payload;
+        log_info(logger, "## (%d) - Solicitó syscall: STDIN", proceso->pid);
+
+        liberar_cpu(cpu);
+        bloquear_proceso(proceso);
+
+        t_io* io = buscar_io_libre("STDIN", proceso);
+        if (io != NULL) {
+            io->direccion_stdin = syscall_stdin->direccion_logica;
+
+            t_io_stdin mensaje = { .pid = proceso->pid, .tamanio_a_leer= syscall_stdin->tamanio};
+            enviar_mensaje(io->socket, OPCODE_IO_STDIN, &mensaje, sizeof(mensaje));
+        } else {
+            // TODO: cola de espera
+        }
+        break;
+    }
+
     default:
         log_warning(logger, "Syscall todavía no implementada: %d", opcode);
         break;
@@ -222,8 +423,8 @@ void manejar_notificacion(uint32_t opcode, void* payload) {
         log_error(logger, "Memoria corrupta detectada");
         break;
     case OPCODE_NEW_MS_AVAILABLE: 
-        // TODO: intentar des-suspender procesos
         log_info(logger, "Nuevo Memory Stick disponible");
+        dessuspender_proceso();
         break;
     case OPCODE_COMPACT_FINISHED:
         // TODO: reanudar planificacion
@@ -236,4 +437,13 @@ void manejar_notificacion(uint32_t opcode, void* payload) {
 
 bool es_notificacion(uint32_t opcode) {
     return opcode == OPCODE_MEMORY_CORRUPTED || opcode == OPCODE_NEW_MS_AVAILABLE || opcode == OPCODE_COMPACT_FINISHED;
+}
+
+t_respuesta_memoria consultar_memoria(uint32_t opcode, void* payload, uint32_t size) {
+    pthread_mutex_lock(&mutex_kernel_memory);
+    enviar_mensaje(conexion_kernel_memory, opcode, payload, size);
+    sem_wait(&sem_respuesta_memoria);
+    t_respuesta_memoria respuesta = respuesta_memoria;
+    pthread_mutex_unlock(&mutex_kernel_memory);
+    return respuesta;
 }

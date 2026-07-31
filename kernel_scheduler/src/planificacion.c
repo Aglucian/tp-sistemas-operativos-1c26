@@ -127,6 +127,54 @@ void finalizar_proceso(t_pcb* proceso, char* motivo) {
     log_info(logger, "## (%d) finalizó su ejecución con motivo de %s", proceso->pid, motivo);
 
     free(proceso);
+
+    dessuspender_proceso();
+}
+
+void suspender_proceso(t_pcb* proceso) {
+    cambiar_estado_proceso(proceso, SUSPENDED_BLOCKED);
+    pthread_mutex_lock(&mutex_cola_susp_block);
+    list_add(cola_susp_block, proceso);
+    pthread_mutex_unlock(&mutex_cola_susp_block);
+
+    t_suspender_proceso mensaje = { .pid = proceso->pid};
+    t_respuesta_memoria respuesta = consultar_memoria(OPCODE_SUSPEND_PROCESS, &mensaje, sizeof(mensaje));
+    free(respuesta.payload);
+
+    dessuspender_proceso();
+}
+
+void bloquear_proceso(t_pcb* proceso) {
+    cambiar_estado_proceso(proceso, BLOCKED);
+    pthread_mutex_lock(&mutex_cola_block);
+    list_add(cola_block, proceso);
+    pthread_mutex_unlock(&mutex_cola_block);
+    iniciar_timer_suspension(proceso);
+}
+
+void dessuspender_proceso() {
+    pthread_mutex_lock(&mutex_cola_susp_ready);
+    if (list_is_empty(cola_susp_ready)) {
+        pthread_mutex_unlock(&mutex_cola_susp_ready);
+        return;
+    }
+    t_pcb* proceso = list_remove(cola_susp_ready, 0);
+    pthread_mutex_unlock(&mutex_cola_susp_ready);
+
+    t_dessuspender_proceso mensaje = { .pid = proceso->pid};
+    t_respuesta_memoria respuesta = consultar_memoria(OPCODE_UNSUSPEND_PROCESS, &mensaje, sizeof(mensaje));
+    t_dessuspender_resultado* resultado = (t_dessuspender_resultado*) respuesta.payload;
+
+    if (resultado->exito) {
+        cambiar_estado_proceso(proceso, READY);
+        encolar_proceso_en_ready(proceso);
+    } else {
+        pthread_mutex_lock(&mutex_cola_susp_ready);
+        list_add_in_index(cola_susp_ready, 0, proceso);
+        pthread_mutex_unlock(&mutex_cola_susp_ready);
+    }
+
+    free(respuesta.payload);
 }
 
 bool aplica_quantum(t_pcb* proceso) {
@@ -154,6 +202,44 @@ void* timer_quantum(void* args) {
     free(args);
     return NULL;
 }
+
+void* timer_suspension(void* arg) {
+    uint32_t pid = *(uint32_t*) arg;
+    free(arg);
+
+    usleep(config_kernel_scheduler.suspension_timeout * 1000);
+
+    pthread_mutex_lock(&mutex_cola_block);
+    t_pcb* proceso = buscar_en_cola_por_pid(cola_block, pid);
+    if (proceso != NULL) {
+        list_remove_element(cola_block, proceso);
+        pthread_mutex_unlock(&mutex_cola_block);
+        suspender_proceso(proceso);
+    } else {
+        pthread_mutex_unlock(&mutex_cola_block);
+    }
+
+    return NULL;
+}
+
+void iniciar_timer_suspension(t_pcb* proceso) {
+    uint32_t* pid_arg = malloc(sizeof(uint32_t));
+    *pid_arg = proceso->pid;
+    pthread_t hilo_susp;
+    pthread_create(&hilo_susp, NULL, timer_suspension, pid_arg);
+    pthread_detach(hilo_susp);
+}t_pcb* buscar_en_cola_por_pid(t_list* cola, uint32_t pid) {
+    for(int i = 0; i < list_size(cola); i++) {
+        t_pcb* proceso = list_get(cola, i);
+        if (proceso->pid == pid) {
+            return proceso;
+        }
+    }
+
+    return NULL;
+}
+
+
 
 char* estado_a_string(t_estado estado) {
     switch (estado) {

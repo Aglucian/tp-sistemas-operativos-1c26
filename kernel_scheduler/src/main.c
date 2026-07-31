@@ -10,37 +10,29 @@ t_config* config;
 t_config_kernel_scheduler config_kernel_scheduler;
 
 // Colas
-t_list* cola_new;
-
-t_list* cola_ready;
-
-t_list* cola_exec;
-
+t_list* cola_new,* cola_ready,* cola_exec,* cola_block,* cola_susp_block,* cola_susp_ready;
 t_list** colas_ready_multinivel;
-
 t_list* cpus;
+t_list* ios;
+t_list* mutexes;
 
 // Semaforos
 pthread_mutex_t mutex_cola_new = PTHREAD_MUTEX_INITIALIZER;
-
 pthread_mutex_t mutex_cola_ready = PTHREAD_MUTEX_INITIALIZER;
-
 pthread_mutex_t mutex_cola_exec = PTHREAD_MUTEX_INITIALIZER;
-
+pthread_mutex_t mutex_cola_block = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mutex_cola_susp_block = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mutex_cola_susp_ready = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_init_procesos = PTHREAD_MUTEX_INITIALIZER;
-
 pthread_mutex_t* mutex_cola_ready_multinivel;
-
 pthread_mutex_t mutex_cpus = PTHREAD_MUTEX_INITIALIZER;
-
 pthread_mutex_t mutex_kernel_memory = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mutex_ios = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mutex_mutexes = PTHREAD_MUTEX_INITIALIZER;
 
 sem_t sem_procesos_en_new;
-
 sem_t sem_procesos_en_ready;
-
 sem_t sem_cpus_disponibles;
-
 sem_t sem_respuesta_memoria;
 
 //Conexiones
@@ -63,7 +55,12 @@ int main(int argc, char* argv[]) {
     cola_new = list_create();
     cola_ready = list_create();
     cola_exec = list_create();
+    cola_block = list_create();
+    cola_susp_block = list_create();
+    cola_susp_ready = list_create();
+    mutexes = list_create();
     cpus = list_create();
+    ios = list_create();
     colas_ready_multinivel = malloc(sizeof(t_list*) * config_kernel_scheduler.queues_quantity);
     mutex_cola_ready_multinivel = malloc(sizeof(pthread_mutex_t) * config_kernel_scheduler.queues_quantity);
     for (int i = 0; i < config_kernel_scheduler.queues_quantity; i++) {
@@ -77,7 +74,7 @@ int main(int argc, char* argv[]) {
         log_error(logger, "No se pudo conectar a Kernel Memory. Abortado.");
         return EXIT_FAILURE;
     }
-    estrechar_mano_cliente(conexion_kernel_memory, OP_HANDSHAKE_KS, NULL, 0, logger);
+    handshake_client(conexion_kernel_memory, OP_HANDSHAKE_KS, NULL, 0, logger);
     log_info(logger, "## Conectado a Kernel Memory");
 
     sem_init(&sem_procesos_en_new, 0, 0);
@@ -100,6 +97,9 @@ int main(int argc, char* argv[]) {
 
     pthread_t hilo_servidor_cpu;
     pthread_create(&hilo_servidor_cpu, NULL, servidor_cpu, NULL);
+
+    pthread_t hilo_servidor_io;
+    pthread_create(&hilo_servidor_io, NULL, servidor_io, NULL);
 
     pthread_join(hilo_largo_plazo, NULL);
     pthread_join(hilo_corto_plazo, NULL);
