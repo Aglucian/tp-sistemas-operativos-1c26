@@ -132,6 +132,7 @@ typedef enum {
     OPCODE_MS_WRITE = 0x0403,
     OPCODE_MS_READ_RSP = 0x0402,
     OPCODE_MS_READ = 0x0401,
+    OPCODE_SEGMENT_TABLE = 0x0306
 
 } op_code;
 
