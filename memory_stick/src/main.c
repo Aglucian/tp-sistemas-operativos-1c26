@@ -7,8 +7,8 @@ saludar("memory_stick");
 
 // valido parametros
 // ./bin/memory_stick [Archivo Config] [Tamaño]
-if (argc < 3) {
-    fprintf(stderr, "Faltan parámetros. Uso: %s [Config] [Tamaño]\n", argv[0]);
+if (argc != 3) {
+    fprintf(stderr, "Uso: %s [Config] [Tamaño]\n", argv[0]);
     return EXIT_FAILURE;
 }
 
