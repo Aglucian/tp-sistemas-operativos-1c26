@@ -1271,8 +1271,8 @@ bool enviar_proceso_a_swap(uint32_t pid, const void* datos, uint32_t tamanio) {
 
 t_resultado_proceso suspender_proceso(int pid) {
     t_proceso_memoria* proceso = buscar_proceso_por_pid(pid);
-    if (proceso == NULL) {
-        log_error(logger, "SUSPEND: PID %d no encontrado", pid);
+    if (proceso == NULL || proceso->contexto == NULL) {
+        log_error(logger, "SUSPEND: PID %d no encontrado o sin contexto", pid);
         return PROCESO_DES_SUSPENDIDO;
     }
 
@@ -1377,6 +1377,12 @@ void destruir_bitmap_swap() {
 void liberar_bloque_en_bitmap(int nro_bloque);
 
 void liberar_bloques_swap_segmento(t_segmento_suspendido* segmento) {
+    // SWAP administra los bloques per-proceso: esta lista queda en NULL.
+    // list_size(NULL) desreferencia NULL -> segfault.
+    if (segmento == NULL || segmento->bloques_swap_asignados == NULL) {
+        return;
+    }
+
     for (int i = 0; i < list_size(segmento->bloques_swap_asignados); i++) {
         int nro_bloque =
             (int)(intptr_t) list_get(segmento->bloques_swap_asignados, i);
@@ -1388,7 +1394,11 @@ void liberar_bloques_swap_segmento(t_segmento_suspendido* segmento) {
 void destruir_segmento_suspendido(void* elemento) {
     t_segmento_suspendido* segmento = elemento;
 
-    list_destroy(segmento->bloques_swap_asignados);
+    // bloques_swap_asignados queda en NULL (SWAP administra los bloques).
+    // list_destroy(NULL) desreferencia NULL -> segfault.
+    if (segmento->bloques_swap_asignados != NULL) {
+        list_destroy(segmento->bloques_swap_asignados);
+    }
     free(segmento);
 }
 
@@ -1418,8 +1428,8 @@ void atender_desuspension_proceso(const void* payload, uint32_t payload_size, in
 
 t_resultado_proceso des_suspender_proceso(int pid) {
     t_proceso_memoria* proceso = buscar_proceso_por_pid(pid);
-    if (proceso == NULL) {
-        log_error(logger, "UNSUSPEND: PID %d no encontrado", pid);
+    if (proceso == NULL || proceso->contexto == NULL) {
+        log_error(logger, "UNSUSPEND: PID %d no encontrado o sin contexto", pid);
         return PROCESO_SUSPENDIDO;
     }
 
@@ -1451,6 +1461,16 @@ t_resultado_proceso des_suspender_proceso(int pid) {
 
         // El Scheduler solo des-suspende si validó que hay espacio sin compactar.
         t_hueco* hueco = seleccionar_hueco(susp->tamanio);
+
+        // Si igual no hay un hueco que entre (fragmentación), no desreferenciar NULL.
+        if (hueco == NULL) {
+            log_error(logger,
+                "UNSUSPEND: PID %d - No hay hueco para el segmento %d (tamaño %u)",
+                pid, susp->id_segmento, susp->tamanio);
+            if (datos != NULL) free(datos);
+            list_destroy_and_destroy_elements(tabla_restaurada, free);
+            return PROCESO_SUSPENDIDO;
+        }
 
         t_segmento* nuevo = malloc(sizeof(t_segmento));
         nuevo->id_segmento = susp->id_segmento;
