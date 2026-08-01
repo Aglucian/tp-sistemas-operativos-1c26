@@ -83,7 +83,7 @@ int main(int argc, char* argv[]) {
     memset(&identificacion, 0, sizeof(identificacion));
     strncpy(identificacion.tipo, tipo_io, MAX_IO_TYPE_LEN - 1);
 
-    if (!handshake_client(socket_ks, OP_HANDSHAKE_IO, &identificacion, sizeof(identificacion), logger)) {
+    if (handshake_client(socket_ks, OP_HANDSHAKE_IO, &identificacion, sizeof(identificacion), logger) != 0) {
         log_error(logger, "Handshake con Kernel Scheduler fallo");
         cerrar_conexion(socket_ks);
         config_destroy(aConfig);
