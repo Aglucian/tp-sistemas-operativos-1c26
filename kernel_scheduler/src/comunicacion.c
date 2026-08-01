@@ -638,7 +638,7 @@ void manejar_notificacion(uint32_t opcode, void* payload) {
         finalizar_lista(cola_susp_block);
 
         if (strcmp(config_kernel_scheduler.planification_algorithm, "CMN") == 0) {
-            for (int i = 0; i < config_kernel_scheduler.planification_algorithm; i++) {
+            for (int i = 0; i < config_kernel_scheduler.queues_quantity; i++) {
                 finalizar_lista(colas_ready_multinivel[i]);
             }
         }
