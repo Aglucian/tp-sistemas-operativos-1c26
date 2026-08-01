@@ -50,6 +50,12 @@ void swap_atender_suspend(int socket_km, uint32_t pid, uint32_t tamanio, void* d
 
     int resultado = swap_asignar_bloque(g_swap_state, pid, tamanio, datos);
 
+    if (resultado == 0) {
+        log_info(logger, "## PID: %u - Ingresado a SWAP - Tamaño: %u bytes", pid, tamanio);
+    } else {
+        log_error(logger, "## PID: %u - No se pudo suspender: SWAP sin espacio", pid);
+    }
+
     t_suspend_ack respuesta = { .pid = pid, .exito = (resultado == 0) ? 1 : 0 };
     enviar_mensaje(socket_km, OP_SWAP_SUSPEND_ACK, &respuesta, sizeof(respuesta));
 }
@@ -64,10 +70,13 @@ void swap_atender_unsuspend(int socket_km, uint32_t pid)
     int resultado = swap_leer_pid(g_swap_state, pid, &datos, &tamanio);
 
     if (resultado != 0 || datos == NULL) {
+        log_error(logger, "## PID: %u - No se encontró en SWAP para des-suspender", pid);
         t_unsuspend_result error = { .pid = pid, .exito = 0, .tamanio = 0 };
         enviar_mensaje(socket_km, OP_SWAP_UNSUSPEND_RESULT, &error, sizeof(error));
         return;
     }
+
+    log_info(logger, "## PID: %u - Recuperado de SWAP - Tamaño: %u bytes", pid, tamanio);
 
     size_t payload_size = sizeof(t_unsuspend_result) + (size_t) tamanio;
     t_unsuspend_result* respuesta = malloc(payload_size);
@@ -88,6 +97,12 @@ void swap_atender_free(int socket_km, uint32_t pid)
     if (g_swap_state == NULL) return;
 
     int resultado = swap_liberar_pid(g_swap_state, pid);
+
+    if (resultado == 0) {
+        log_info(logger, "## PID: %u - Bloques liberados de SWAP", pid);
+    } else {
+        log_warning(logger, "## PID: %u - No tenía bloques en SWAP para liberar", pid);
+    }
 
     t_free_ack respuesta = { .pid = pid, .exito = (resultado == 0) ? 1 : 0 };
     enviar_mensaje(socket_km, OP_SWAP_FREE_ACK, &respuesta, sizeof(respuesta));
