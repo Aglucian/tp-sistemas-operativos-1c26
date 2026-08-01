@@ -101,6 +101,14 @@ void* escuchar_kernel_memory(void* arg) {
             sem_post(&sem_respuesta_memoria);
         }
     }
+
+    respuesta_memoria = (t_respuesta_memoria) {
+        .opcode = 0,
+        .payload = NULL,
+        .tamanio = 0
+    };
+    sem_post(&sem_respuesta_memoria);
+
     return NULL;
 }
 
@@ -604,10 +612,22 @@ bool es_notificacion(uint32_t opcode) {
 }
 
 t_respuesta_memoria consultar_memoria(uint32_t opcode, void* payload, uint32_t size) {
+    t_respuesta_memoria respuesta = {
+        .opcode = 0,
+        .payload = NULL,
+        .tamanio = 0
+    };
+
     pthread_mutex_lock(&mutex_kernel_memory);
-    enviar_mensaje(conexion_kernel_memory, opcode, payload, size);
+
+    if (!enviar_mensaje(conexion_kernel_memory, opcode, payload, size)) {
+        log_error(logger, "No se pudo enviar el opcode 0x%04X a Kernel Memory", opcode);
+        pthread_mutex_unlock(&mutex_kernel_memory);
+        return respuesta;
+    }
+
     sem_wait(&sem_respuesta_memoria);
-    t_respuesta_memoria respuesta = respuesta_memoria;
+    respuesta = respuesta_memoria;
     pthread_mutex_unlock(&mutex_kernel_memory);
     return respuesta;
 }
