@@ -739,6 +739,15 @@ static t_resultado_instruccion _manejar_syscall(char* tokens[], int n, t_context
 {
     const char* mnem = tokens[0];
 
+    if (strcmp(mnem, "INIT_PROC") == 0) {
+        log_info(ejec->logger, "## PID: %u - PC antes de ejecutar INIT_PROC: %u", ejec->pid, ctx->pc);
+    }
+
+    if (cpu_guardar_contexto(ejec->socket_km, ejec->pid, ctx) != 0) {
+        log_error(ejec->logger, "%s: no se pudo guardar el contexto antes de la syscall", mnem);
+        return R_ERROR;
+    }
+
     // MUTEX_CREATE, MUTEX_LOCK, MUTEX_UNLOCK
     if (strcmp(mnem, "MUTEX_CREATE") == 0 || strcmp(mnem, "MUTEX_LOCK") == 0 ||
         strcmp(mnem, "MUTEX_UNLOCK") == 0) {

@@ -446,6 +446,7 @@ int cpu_obtener_contexto(int socket_km, uint32_t pid, t_contexto_cpu* contexto)
 
     if (opcode == OPCODE_CONTEXT_RSP && size >= sizeof(t_contexto_cpu)) {
         memcpy(contexto, payload, sizeof(t_contexto_cpu));
+        log_info(logger, "## PID: %u - PC recibido en CONTEXT_RSP: %u", pid, contexto->pc);
         free(payload);
         return 0;
     }
@@ -506,6 +507,7 @@ int cpu_obtener_tabla_segmentos(int socket_km, uint32_t pid, t_segmento** tabla,
 
 int cpu_guardar_contexto(int socket_km, uint32_t pid, t_contexto_cpu* contexto)
 {
+    log_info(logger, "## PID: %u - PC enviado en SAVE_CONTEXT: %u", pid, contexto->pc);
     uint32_t size = sizeof(uint32_t) + sizeof(t_contexto_cpu);
     void* buffer = malloc(size);
     uint32_t offset = 0;
