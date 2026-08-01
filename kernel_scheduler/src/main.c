@@ -95,20 +95,19 @@ int main(int argc, char* argv[]) {
     pthread_t hilo_memoria;
     pthread_create(&hilo_memoria, NULL, escuchar_kernel_memory, NULL);
 
-    crear_proceso(argv[2], 0);
-
-    pthread_t hilo_largo_plazo;
-    pthread_create(&hilo_largo_plazo, NULL, planificador_largo_plazo, NULL);
-    sleep(2);
-
-    pthread_t hilo_corto_plazo;
-    pthread_create(&hilo_corto_plazo, NULL, planificador_corto_plazo, NULL);
-
     pthread_t hilo_servidor_cpu;
     pthread_create(&hilo_servidor_cpu, NULL, servidor_cpu, NULL);
 
     pthread_t hilo_servidor_io;
     pthread_create(&hilo_servidor_io, NULL, servidor_io, NULL);
+
+    crear_proceso(argv[2], 0);
+
+    pthread_t hilo_largo_plazo;
+    pthread_create(&hilo_largo_plazo, NULL, planificador_largo_plazo, NULL);
+
+    pthread_t hilo_corto_plazo;
+    pthread_create(&hilo_corto_plazo, NULL, planificador_corto_plazo, NULL);
 
     pthread_join(hilo_largo_plazo, NULL);
     pthread_join(hilo_corto_plazo, NULL);
