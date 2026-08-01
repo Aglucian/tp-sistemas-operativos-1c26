@@ -84,8 +84,8 @@ int main(int argc, char* argv[]) {
     sem_init(&sem_cpus_disponibles, 0, 0);
     sem_init(&sem_respuesta_memoria, 0, 0);
     crear_proceso(argv[2], 0);
-    crear_proceso("proceso_b", 2);
-    crear_proceso("proceso_c", 1);
+    //crear_proceso("proceso_b", 2);
+    //crear_proceso("proceso_c", 1);
 
     pthread_t hilo_memoria;
     pthread_create(&hilo_memoria, NULL, escuchar_kernel_memory, NULL);
