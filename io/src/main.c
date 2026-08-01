@@ -109,13 +109,13 @@ int main(int argc, char* argv[]) {
 
         switch (opcode) {
             case OPCODE_IO_STDIN:
-                io_atender_stdin(socket_ks);
+                io_atender_stdin(socket_ks, payload);
                 break;
             case OPCODE_IO_STDOUT:
-                io_atender_stdout(socket_ks);
+                io_atender_stdout(socket_ks, payload);
                 break;
             case OPCODE_IO_SLEEP:
-                io_atender_sleep(socket_ks);
+                io_atender_sleep(socket_ks, payload);
                 break;
             default:
                 log_warning(logger, "Opcode desconocido: %u", opcode);

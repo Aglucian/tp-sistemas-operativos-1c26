@@ -493,6 +493,10 @@ void atender_eliminacion_segmento(const void* payload, uint32_t payload_size, in
     memcpy(&id_segmento, bytes + sizeof(pid), sizeof(id_segmento));
 
     eliminar_segmento(pid, id_segmento);
+
+    if (!enviar_al_scheduler(OPCODE_ACK, NULL, 0)) {
+        log_error(logger, "No se pudo confirmar la eliminación del segmento %d", id_segmento);
+    }
 }
 
 t_resultado_segmento eliminar_segmento(int pid,int id_segmento) {

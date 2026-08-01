@@ -4,20 +4,7 @@
 
 extern t_log* logger;
 
-void io_atender_stdin(int socket) {
-    uint32_t opcode;
-    void* payload;
-    uint32_t payload_size;
-
-    if (recibir_mensaje(socket, &opcode, &payload, &payload_size) <= 0) {
-        return;
-    }
-
-    if (opcode != OPCODE_IO_STDIN) {
-        free(payload);
-        return;
-    }
-
+void io_atender_stdin(int socket, void* payload) {
     t_io_stdin* req = (t_io_stdin*)payload;
 
     log_info(logger, "## (%d) - Inicia IO - Tipo: STDIN", req->pid);
@@ -31,7 +18,6 @@ void io_atender_stdin(int socket) {
     fd_set fds;
     FD_ZERO(&fds);
     FD_SET(STDIN_FILENO, &fds);
-
     struct timeval tv = { .tv_sec = STDIN_TIMEOUT_SECS, .tv_usec = 0 };
 
     size_t leidos = 0;
@@ -47,38 +33,20 @@ void io_atender_stdin(int socket) {
         log_warning(logger, "STDIN timeout para PID %d", req->pid);
     }
 
-    t_io_stdin_respuesta respuesta;
-    respuesta.tamanio_leido = leidos;
-
-    uint32_t total_size = sizeof(respuesta.tamanio_leido) + leidos;
+    uint32_t total_size = sizeof(uint32_t) + leidos;
     void* buffer_respuesta = malloc(total_size);
-    memcpy(buffer_respuesta, &respuesta.tamanio_leido, sizeof(respuesta.tamanio_leido));
+    memcpy(buffer_respuesta, &leidos, sizeof(uint32_t));
     if (leidos > 0) {
-        memcpy(buffer_respuesta + sizeof(respuesta.tamanio_leido), buffer, leidos);
+        memcpy(buffer_respuesta + sizeof(uint32_t), buffer, leidos);
     }
 
     enviar_mensaje(socket, OPCODE_IO_STDIN_RSP, buffer_respuesta, total_size);
 
     free(buffer_respuesta);
-    free(payload);
-
     log_info(logger, "## (%d) - Fin IO", req->pid);
 }
 
-void io_atender_stdout(int socket) {
-    uint32_t opcode;
-    void* payload;
-    uint32_t payload_size;
-
-    if (recibir_mensaje(socket, &opcode, &payload, &payload_size) <= 0) {
-        return;
-    }
-
-    if (opcode != OPCODE_IO_STDOUT) {
-        free(payload);
-        return;
-    }
-
+void io_atender_stdout(int socket, void* payload) {
     t_io_stdout* req = (t_io_stdout*)payload;
 
     log_info(logger, "## (%d) - Inicia IO - Tipo: STDOUT", req->pid);
@@ -87,36 +55,17 @@ void io_atender_stdout(int socket) {
     printf("\n");
     fflush(stdout);
 
-    free(payload);
-
     enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
-
     log_info(logger, "## (%d) - Fin IO", req->pid);
 }
 
-void io_atender_sleep(int socket) {
-    uint32_t opcode;
-    void* payload;
-    uint32_t payload_size;
-
-    if (recibir_mensaje(socket, &opcode, &payload, &payload_size) <= 0) {
-        return;
-    }
-
-    if (opcode != OPCODE_IO_SLEEP) {
-        free(payload);
-        return;
-    }
-
+void io_atender_sleep(int socket, void* payload) {
     t_io_sleep* req = (t_io_sleep*)payload;
 
     log_info(logger, "## (%d) - Inicia IO - Tipo: SLEEP", req->pid);
 
     usleep(req->tiempo_ms * 1000);
 
-    free(payload);
-
     enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
-
     log_info(logger, "## (%d) - Fin IO", req->pid);
 }

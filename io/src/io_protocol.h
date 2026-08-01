@@ -43,8 +43,8 @@ typedef struct {
     uint32_t tiempo_ms;
 } __attribute__((packed)) t_io_sleep;
 
-void io_atender_stdin(int socket);
-void io_atender_stdout(int socket);
-void io_atender_sleep(int socket);
+void io_atender_stdin(int socket, void* payload);
+void io_atender_stdout(int socket, void* payload);
+void io_atender_sleep(int socket, void* payload);
 
 #endif

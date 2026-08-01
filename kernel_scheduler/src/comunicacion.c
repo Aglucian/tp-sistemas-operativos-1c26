@@ -315,15 +315,7 @@ void atender_syscall(t_cpu* cpu, t_pcb* proceso) {
         t_syscall_init_proc* syscall_init_proc = (t_syscall_init_proc*) payload;
         log_info(logger, "## (%d) - Solicitó syscall: INIT_PROC", proceso->pid);
 
-        int pid_padre = proceso->pid;
-        crear_proceso(syscall_init_proc->path, syscall_init_proc->prioridad);
-
-        pthread_mutex_lock(&mutex_cola_new);
-        t_pcb* hijo = list_get(cola_new, list_size(cola_new) - 1);
-        pthread_mutex_unlock(&mutex_cola_new);
-        if (hijo != NULL) {
-            hijo->pid_padre = pid_padre;
-        }
+        crear_proceso(syscall_init_proc->path, syscall_init_proc->prioridad, proceso->pid);
 
         pthread_mutex_lock(&mutex_cola_exec);
         list_remove_element(cola_exec, proceso);

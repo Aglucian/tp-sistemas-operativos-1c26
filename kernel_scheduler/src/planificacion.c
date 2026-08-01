@@ -55,17 +55,17 @@ static bool registrar_proceso_en_kernel_memory(t_pcb* proceso) {
     return alta_confirmada;
 }
 
-void crear_proceso(char* path, int prioridad) {
+t_pcb* crear_proceso(char* path, int prioridad, int pid_padre) {
     if (path == NULL) {
         log_error(logger, "No se puede crear un proceso sin path");
-        return;
+        return NULL;
     }
 
     t_pcb* nuevo_proceso = malloc(sizeof(t_pcb));
 
     if (nuevo_proceso == NULL) {
         log_error(logger, "No se pudo reservar memoria para crear el proceso");
-        return;
+        return NULL;
     }
 
     nuevo_proceso->path = strdup(path);
@@ -73,7 +73,7 @@ void crear_proceso(char* path, int prioridad) {
     if (nuevo_proceso->path == NULL) {
         log_error(logger, "No se pudo copiar el path del nuevo proceso");
         free(nuevo_proceso);
-        return;
+        return NULL;
     }
 
     pthread_mutex_lock(&mutex_init_procesos);
@@ -84,7 +84,7 @@ void crear_proceso(char* path, int prioridad) {
     nuevo_proceso->prioridad_actual = prioridad;
     nuevo_proceso->prioridad_inicial = prioridad;
     nuevo_proceso->tiempo_estado = time(NULL);
-    nuevo_proceso->pid_padre = -1;
+    nuevo_proceso->pid_padre = pid_padre;
 
     pthread_mutex_lock(&mutex_cola_new);
     list_add(cola_new, nuevo_proceso);
@@ -92,6 +92,8 @@ void crear_proceso(char* path, int prioridad) {
     sem_post(&sem_procesos_en_new);
 
     log_info(logger, "## (%d) Se crea el proceso - Estado: NEW", nuevo_proceso->pid);
+
+    return nuevo_proceso;
 }
 
 void* planificador_largo_plazo(void* args) {
@@ -164,9 +166,7 @@ void encolar_proceso_en_ready(t_pcb* proceso) {
         list_add(cola_ready, proceso);
         pthread_mutex_unlock(&mutex_cola_ready);
     }
-
     sem_post(&sem_procesos_en_ready);
-
     intentar_desalojar(proceso);
 }
 

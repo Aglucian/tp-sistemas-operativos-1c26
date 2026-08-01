@@ -50,7 +50,7 @@ extern pthread_mutex_t mutex_mutexes;
 extern t_list* cola_procesos_esperando_hijo;
 extern pthread_mutex_t mutex_cola_esperando_hijo;
 
-void crear_proceso(char* path, int prioridad);
+t_pcb* crear_proceso(char* path, int prioridad, int pid_padre);
 void* planificador_largo_plazo(void* args);
 void* planificador_corto_plazo(void* args);
 char* estado_a_string(t_estado estado);

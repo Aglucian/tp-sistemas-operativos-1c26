@@ -65,6 +65,7 @@ int main(int argc, char* argv[]) {
     cola_block = list_create();
     cola_susp_block = list_create();
     cola_susp_ready = list_create();
+    cola_espera_io = list_create();
     mutexes = list_create();
     cpus = list_create();
     ios = list_create();
@@ -101,7 +102,7 @@ int main(int argc, char* argv[]) {
     pthread_t hilo_servidor_io;
     pthread_create(&hilo_servidor_io, NULL, servidor_io, NULL);
 
-    crear_proceso(argv[2], 0);
+    crear_proceso(argv[2], 0, -1);
 
     pthread_t hilo_largo_plazo;
     pthread_create(&hilo_largo_plazo, NULL, planificador_largo_plazo, NULL);
