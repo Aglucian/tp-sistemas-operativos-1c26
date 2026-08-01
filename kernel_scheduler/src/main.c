@@ -1,6 +1,7 @@
 #include "main.h"
 #include "planificacion.h"
 #include "comunicacion.h"
+#include <signal.h>
 
 // Logs
 t_log* logger;

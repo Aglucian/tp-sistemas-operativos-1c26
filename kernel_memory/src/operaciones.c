@@ -1061,7 +1061,6 @@ bool traducir_direccion_logica(int pid,uint32_t direccion_logica,uint32_t tamani
 }
 
 void atender_lectura_datos(const void* payload, uint32_t payload_size, int socket) {
-    (void) socket;
     int32_t pid;
     uint32_t direccion_logica;
     uint32_t tamanio;
@@ -1070,6 +1069,7 @@ void atender_lectura_datos(const void* payload, uint32_t payload_size, int socke
         payload_size != sizeof(pid) + sizeof(direccion_logica) + sizeof(tamanio)) {
 
         log_error(logger,"No se pudieron recibir los datos de lectura");
+        enviar_al_scheduler(OPCODE_READ_MEMORY_RSP, NULL, 0);
         return;
     }
 
@@ -1089,6 +1089,7 @@ void atender_lectura_datos(const void* payload, uint32_t payload_size, int socke
 
     if (!traduccion_exitosa) {
         pthread_mutex_unlock(&mutex_operaciones_memoria);
+        enviar_al_scheduler(OPCODE_READ_MEMORY_RSP, NULL, 0);
         return;
     }
 
@@ -1097,6 +1098,7 @@ void atender_lectura_datos(const void* payload, uint32_t payload_size, int socke
     pthread_mutex_unlock(&mutex_operaciones_memoria);
 
     if (datos == NULL) {
+        enviar_al_scheduler(OPCODE_READ_MEMORY_RSP, NULL, 0);
         return;
     }
 
@@ -1112,6 +1114,7 @@ void atender_lectura_datos(const void* payload, uint32_t payload_size, int socke
     if (respuesta == NULL) {
         log_error(logger, "No se pudo reservar la respuesta de lectura");
         free(datos);
+        enviar_al_scheduler(OPCODE_READ_MEMORY_RSP, NULL, 0);
         return;
     }
 
@@ -1136,6 +1139,7 @@ void atender_lectura_datos(const void* payload, uint32_t payload_size, int socke
 }
 
 void atender_escritura_datos(const void* payload, uint32_t payload_size, int socket) {
+    (void) socket;
     int32_t pid;
     uint32_t direccion_logica;
     uint32_t tamanio;
@@ -1146,7 +1150,7 @@ void atender_escritura_datos(const void* payload, uint32_t payload_size, int soc
     if (payload == NULL || payload_size < tamanio_metadatos) {
 
         log_error(logger,"No se pudieron recibir los datos de escritura");
-        enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
+        enviar_al_scheduler(OPCODE_ACK, NULL, 0);
         return;
     }
 
@@ -1160,7 +1164,7 @@ void atender_escritura_datos(const void* payload, uint32_t payload_size, int soc
 
     if (tamanio == 0 || tamanio != payload_size - tamanio_metadatos) {
         log_error(logger,"Tamaño inválido para los bytes de escritura");
-        enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
+        enviar_al_scheduler(OPCODE_ACK, NULL, 0);
         return;
     }
 
@@ -1188,17 +1192,18 @@ void atender_escritura_datos(const void* payload, uint32_t payload_size, int soc
         );
     }
 
-    enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
+    enviar_al_scheduler(OPCODE_ACK, NULL, 0);
 }
 
 // ---- SUSPENCION DE PROCESO ----
 
 void atender_suspension_proceso(const void* payload, uint32_t payload_size, int socket) {
+    (void) socket;
     uint32_t pid;
 
     if (payload == NULL || payload_size != sizeof(pid)) {
         log_error(logger,"Tamaño inválido para suspender proceso: %u",payload_size);
-        enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
+        enviar_al_scheduler(OPCODE_ACK, NULL, 0);
         return;
     }
 
@@ -1208,11 +1213,11 @@ void atender_suspension_proceso(const void* payload, uint32_t payload_size, int 
 
     if (resultado != PROCESO_SUSPENDIDO) {
         log_error(logger,"No se pudo suspender el proceso %u",pid);
-        enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
+        enviar_al_scheduler(OPCODE_ACK, NULL, 0);
         return;
     }
 
-    enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
+    enviar_al_scheduler(OPCODE_ACK, NULL, 0);
 }
 
 // Envia el proceso ENTERO a SWAP en un solo mensaje (protocolo per-proceso, doc KM-SWAP):
