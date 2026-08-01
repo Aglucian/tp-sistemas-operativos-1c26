@@ -232,20 +232,24 @@ void* manejar_io(void* arg) {
         if (opcode == OPCODE_IO_STDIN_RSP) {
             t_io_stdin_respuesta* rsp = (t_io_stdin_respuesta*) payload;
 
-            uint32_t size = sizeof(uint32_t) * 3 + rsp->tamanio_leido;
-            void* buffer = malloc(size);
-            uint32_t offset = 0;
-            memcpy((char*)buffer + offset, &proceso->pid, sizeof(uint32_t));
-            offset += sizeof(uint32_t);
-            memcpy((char*)buffer + offset, &io->direccion_stdin, sizeof(uint32_t));
-            offset += sizeof(uint32_t);
-            memcpy((char*)buffer + offset, &rsp->tamanio_leido, sizeof(uint32_t));
-            offset += sizeof(uint32_t);
-            memcpy((char*)buffer + offset, rsp->datos, rsp->tamanio_leido);
+            if (rsp->tamanio_leido > 0) {
+                uint32_t size = sizeof(uint32_t) * 3 + rsp->tamanio_leido;
+                void* buffer = malloc(size);
+                uint32_t offset = 0;
+                memcpy((char*)buffer + offset, &proceso->pid, sizeof(uint32_t));
+                offset += sizeof(uint32_t);
+                memcpy((char*)buffer + offset, &io->direccion_stdin, sizeof(uint32_t));
+                offset += sizeof(uint32_t);
+                memcpy((char*)buffer + offset, &rsp->tamanio_leido, sizeof(uint32_t));
+                offset += sizeof(uint32_t);
+                memcpy((char*)buffer + offset, rsp->datos, rsp->tamanio_leido);
 
-            t_respuesta_memoria respuesta = consultar_memoria(OPCODE_WRITE_MEMORY, buffer, size);
-            free(respuesta.payload);
-            free(buffer);
+                t_respuesta_memoria respuesta = consultar_memoria(OPCODE_WRITE_MEMORY, buffer, size);
+                free(respuesta.payload);
+                free(buffer);
+            } else {
+                log_warning(logger, "STDIN de PID %d no leyó datos, no se escribe en memoria", proceso->pid);
+            }
         }
 
         pthread_mutex_lock(&mutex_cola_block);
