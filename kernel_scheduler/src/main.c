@@ -33,6 +33,7 @@ pthread_mutex_t mutex_ios = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_mutexes = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_cola_espera_io = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_planificacion = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mutex_cola_esperando_hijo = PTHREAD_MUTEX_INITIALIZER;
 
 sem_t sem_procesos_en_new;
 sem_t sem_procesos_en_ready;
