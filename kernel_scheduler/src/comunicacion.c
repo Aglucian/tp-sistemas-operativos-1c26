@@ -683,7 +683,16 @@ t_respuesta_memoria consultar_memoria(uint32_t opcode, void* payload, uint32_t s
         return respuesta;
     }
 
-    sem_wait(&sem_respuesta_memoria);
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += 10;
+
+    if (sem_timedwait(&sem_respuesta_memoria, &ts) == -1) {
+        log_error(logger, "Timeout esperando respuesta de KM para opcode 0x%04X", opcode);
+        pthread_mutex_unlock(&mutex_kernel_memory);
+        return respuesta;
+    }
+
     respuesta = respuesta_memoria;
     pthread_mutex_unlock(&mutex_kernel_memory);
     return respuesta;
