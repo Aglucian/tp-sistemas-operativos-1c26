@@ -359,6 +359,7 @@ void atender_creacion_segmento(const void* payload, uint32_t payload_size, int s
     if (payload == NULL ||
         payload_size != sizeof(pid) + sizeof(id_segmento) + sizeof(tamanio)) {
         log_error(logger, "Tamaño inválido para crear segmento: %u", payload_size);
+        enviar_al_scheduler(OPCODE_ACK, NULL, 0);
         return;
     }
 
@@ -392,7 +393,12 @@ void atender_creacion_segmento(const void* payload, uint32_t payload_size, int s
                 sizeof(respuesta))) {
             log_error(logger, "No se pudo solicitar compactación al Kernel Scheduler");
         }
+        return;
     }
+
+    log_error(logger, "No se pudo crear segmento %d para PID %d (resultado=%d)",
+        id_segmento, pid, resultado);
+    enviar_al_scheduler(OPCODE_ACK, NULL, 0);
 }
 
 t_proceso_memoria* buscar_proceso_por_pid(int pid) {
