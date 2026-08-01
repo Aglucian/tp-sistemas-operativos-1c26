@@ -138,6 +138,7 @@ bool existe_segmento(t_proceso_memoria* proceso, int id_segmento);
 t_hueco* seleccionar_hueco(uint32_t tamanio);
 t_hueco* seleccionar_hueco_best_fit(uint32_t tamanio);
 t_hueco* seleccionar_hueco_worst_fit(uint32_t tamanio);
+void actualizar_espacio_hueco(t_hueco* hueco, uint32_t tamanio_ocupado); // Faltaba agregar firma acá
 
 void atender_eliminacion_segmento(const void* payload, uint32_t payload_size, int socket);
 t_resultado_segmento eliminar_segmento(int pid,int id_segmento);
