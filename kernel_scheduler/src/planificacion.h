@@ -26,6 +26,7 @@ typedef struct {
     int prioridad_actual;
     int prioridad_inicial;
     time_t tiempo_estado;
+    int pid_padre;
 } t_pcb;
 
 typedef struct {
@@ -46,6 +47,8 @@ extern pthread_mutex_t mutex_cpus;
 extern t_list* cpus;
 extern t_list* mutexes;
 extern pthread_mutex_t mutex_mutexes;
+extern t_list* cola_procesos_esperando_hijo;
+extern pthread_mutex_t mutex_cola_esperando_hijo;
 
 void crear_proceso(char* path, int prioridad);
 void* planificador_largo_plazo(void* args);

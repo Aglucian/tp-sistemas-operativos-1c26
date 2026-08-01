@@ -84,6 +84,7 @@ void crear_proceso(char* path, int prioridad) {
     nuevo_proceso->prioridad_actual = prioridad;
     nuevo_proceso->prioridad_inicial = prioridad;
     nuevo_proceso->tiempo_estado = time(NULL);
+    nuevo_proceso->pid_padre = -1;
 
     pthread_mutex_lock(&mutex_cola_new);
     list_add(cola_new, nuevo_proceso);
@@ -224,6 +225,26 @@ void finalizar_proceso(t_pcb* proceso, char* motivo) {
     pthread_mutex_lock(&mutex_kernel_memory);
     enviar_mensaje(conexion_kernel_memory, OPCODE_FINISH_PROCESS, &mensaje, sizeof(mensaje));
     pthread_mutex_unlock(&mutex_kernel_memory);
+
+    if (proceso->pid_padre != -1) {
+        pthread_mutex_lock(&mutex_cola_esperando_hijo);
+        bool _match_padre(void* p) { return ((t_pcb*)p)->pid == proceso->pid_padre; }
+        t_pcb* padre = list_find(cola_procesos_esperando_hijo, _match_padre);
+        if (padre != NULL) {
+            list_remove_element(cola_procesos_esperando_hijo, padre);
+        }
+        pthread_mutex_unlock(&mutex_cola_esperando_hijo);
+
+        if (padre != NULL) {
+            log_info(logger, "## (%d) desbloqueado porque su hijo (%d) terminó", padre->pid, proceso->pid);
+            pthread_mutex_lock(&mutex_cola_block);
+            list_remove_element(cola_block, padre);
+            pthread_mutex_unlock(&mutex_cola_block);
+
+            cambiar_estado_proceso(padre, READY);
+            encolar_proceso_en_ready(padre);
+        }
+    }
 
     cambiar_estado_proceso(proceso, EXIT_PROCESS);
     log_info(logger, "## (%d) finalizó su ejecución con motivo de %s", proceso->pid, motivo);

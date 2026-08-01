@@ -12,12 +12,17 @@ uint32_t cantidad_total_bloques_swap = 0;
 // OPERACIONES DE INSTRUCCIONES
 // ==========================================
 
-t_list* obtener_lista_instrucciones(char* path_relativo) {
-    char* path_absoluto = string_from_format(
-        "%s/%s",
-        config_kernel_memory.scripts_basepath,
-        path_relativo
-    );
+t_list* obtener_lista_instrucciones(char* path) {
+    char* path_absoluto;
+    if (path[0] == '/') {
+        path_absoluto = strdup(path);
+    } else {
+        path_absoluto = string_from_format(
+            "%s/%s",
+            config_kernel_memory.scripts_basepath,
+            path
+        );
+    }
 
     FILE* archivo = fopen(path_absoluto, "r");
 
@@ -69,7 +74,13 @@ t_proceso_memoria* crear_proceso_memoria(int pid, const char* path_relativo) {
 
     proceso->pid = pid;
 
-    proceso->path_instrucciones = string_from_format("%s/%s", config_kernel_memory.scripts_basepath,path_relativo);
+    char* path_final;
+    if (path_relativo[0] == '/') {
+        path_final = strdup(path_relativo);
+    } else {
+        path_final = string_from_format("%s/%s", config_kernel_memory.scripts_basepath, path_relativo);
+    }
+    proceso->path_instrucciones = path_final;
 
     if (proceso->path_instrucciones == NULL) {
         free(proceso->contexto);
@@ -77,7 +88,7 @@ t_proceso_memoria* crear_proceso_memoria(int pid, const char* path_relativo) {
         return NULL;
     }
 
-    proceso->instrucciones = obtener_lista_instrucciones((char*) path_relativo);
+    proceso->instrucciones = obtener_lista_instrucciones(proceso->path_instrucciones);
 
     if (proceso->instrucciones == NULL) {
         free(proceso->path_instrucciones);

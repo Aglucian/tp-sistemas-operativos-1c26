@@ -16,6 +16,7 @@ t_list* cpus;
 t_list* ios;
 t_list* mutexes;
 t_list* cola_espera_io;
+t_list* cola_procesos_esperando_hijo;
 
 // Semaforos
 pthread_mutex_t mutex_cola_new = PTHREAD_MUTEX_INITIALIZER;
@@ -31,6 +32,7 @@ pthread_mutex_t mutex_kernel_memory = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_ios = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_mutexes = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_cola_espera_io = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mutex_cola_esperando_hijo = PTHREAD_MUTEX_INITIALIZER;
 
 sem_t sem_procesos_en_new;
 sem_t sem_procesos_en_ready;
@@ -63,6 +65,7 @@ int main(int argc, char* argv[]) {
     mutexes = list_create();
     cpus = list_create();
     ios = list_create();
+    cola_procesos_esperando_hijo = list_create();
     colas_ready_multinivel = malloc(sizeof(t_list*) * config_kernel_scheduler.queues_quantity);
     mutex_cola_ready_multinivel = malloc(sizeof(pthread_mutex_t) * config_kernel_scheduler.queues_quantity);
     for (int i = 0; i < config_kernel_scheduler.queues_quantity; i++) {
@@ -84,8 +87,8 @@ int main(int argc, char* argv[]) {
     sem_init(&sem_cpus_disponibles, 0, 0);
     sem_init(&sem_respuesta_memoria, 0, 0);
     crear_proceso(argv[2], 0);
-    crear_proceso("proceso_b", 2);
-    crear_proceso("proceso_c", 1);
+    //crear_proceso("proceso_b", 2);
+    //crear_proceso("proceso_c", 1);
 
     pthread_t hilo_memoria;
     pthread_create(&hilo_memoria, NULL, escuchar_kernel_memory, NULL);
