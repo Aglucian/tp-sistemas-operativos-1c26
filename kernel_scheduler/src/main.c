@@ -32,12 +32,14 @@ pthread_mutex_t mutex_kernel_memory = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_ios = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_mutexes = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_cola_espera_io = PTHREAD_MUTEX_INITIALIZER;
-pthread_mutex_t mutex_cola_esperando_hijo = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mutex_planificacion = PTHREAD_MUTEX_INITIALIZER;
 
 sem_t sem_procesos_en_new;
 sem_t sem_procesos_en_ready;
 sem_t sem_cpus_disponibles;
 sem_t sem_respuesta_memoria;
+sem_t sem_cpus_desalojadas;
+sem_t sem_compactacion_finalizada;
 
 //Conexiones
 int conexion_kernel_memory;
@@ -86,12 +88,13 @@ int main(int argc, char* argv[]) {
     sem_init(&sem_procesos_en_ready, 0, 0);
     sem_init(&sem_cpus_disponibles, 0, 0);
     sem_init(&sem_respuesta_memoria, 0, 0);
-    crear_proceso(argv[2], 0);
-    //crear_proceso("proceso_b", 2);
-    //crear_proceso("proceso_c", 1);
+    sem_init(&sem_cpus_desalojadas, 0, 0);
+    sem_init(&sem_compactacion_finalizada, 0, 0);
 
     pthread_t hilo_memoria;
     pthread_create(&hilo_memoria, NULL, escuchar_kernel_memory, NULL);
+
+    crear_proceso(argv[2], 0);
 
     pthread_t hilo_largo_plazo;
     pthread_create(&hilo_largo_plazo, NULL, planificador_largo_plazo, NULL);

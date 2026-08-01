@@ -267,7 +267,10 @@ extern pthread_mutex_t mutex_ios;
 extern pthread_mutex_t mutex_kernel_memory;
 extern pthread_mutex_t mutex_cola_block;
 extern pthread_mutex_t mutex_cola_espera_io;
+extern pthread_mutex_t mutex_planificacion;
 extern sem_t sem_respuesta_memoria;
+extern sem_t sem_cpus_desalojadas;
+extern sem_t sem_compactacion_finalizada;
 
 void* servidor_cpu(void* arg);
 void* manejar_cpu(void* arg);
@@ -286,5 +289,6 @@ void mutex_unlock(t_cpu* cpu, t_pcb* proceso, char* nombre);
 void intentar_desalojar(t_pcb* proceso);
 t_pedido_io* sacar_pedido_io_por_tipo(char* tipo);
 void gestionar_pedido_io(char* tipo, t_pcb* proceso, uint32_t opcode, void* payload, uint32_t size, uint32_t direccion_stdin);
+void ejecutar_compactacion(t_cpu* cpu_solicitante, t_pcb* proceso, t_crear_segmento segmento);
 
 #endif

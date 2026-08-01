@@ -178,7 +178,8 @@ void* manejar_cpu(void* arg) {
             } else if (strcmp(proceso_devuelto->motivo, "INTERRUPT_COMPACTATION") == 0) {
                 log_info(logger, "## (%d) - Desalojado por compactación de memoria", proceso->pid);
                 liberar_cpu(cpu);
-                devolver_a_ready(proceso);
+                devolver_al_inicio_de_ready(proceso);
+                sem_post(&sem_cpus_desalojadas);
             } else if (strcmp(proceso_devuelto->motivo, "SYSCALL") == 0) {
                 atender_syscall(cpu, proceso);
             } else {
@@ -373,7 +374,7 @@ void atender_syscall(t_cpu* cpu, t_pcb* proceso) {
             enviar_mensaje(cpu->socket, OPCODE_EXECUTE_PROCESS, &ejecutar, sizeof(ejecutar));
         } else if (respuesta.opcode == OPCODE_COMPACT_REQUIRED) {
             free(respuesta.payload);
-            // TODO
+            ejecutar_compactacion(cpu, proceso, mensaje);
             log_warning(logger, "Compactacion requerida");
         }
         break;
@@ -608,19 +609,69 @@ void gestionar_pedido_io(char* tipo, t_pcb* proceso, uint32_t opcode, void* payl
     }
 }
 
+void ejecutar_compactacion(t_cpu* cpu_solicitante, t_pcb* proceso, t_crear_segmento segmento) {
+    log_info(logger, "## Iniciando compactacion");
+    pthread_mutex_lock(&mutex_planificacion);
+
+    int desalojadas = 0;
+    pthread_mutex_lock(&mutex_cpus);
+    for (int i = 0; i < list_size(cpus); i++) {
+        t_cpu* cpu = list_get(cpus, i);
+        if (cpu != cpu_solicitante && cpu->proceso_ejecutando != NULL) {
+            t_interrupcion mensaje = { .tipo = INTERRUPT_COMPACTATION };
+            enviar_mensaje(cpu->socket, OPCODE_INTERRUPT, &mensaje, sizeof(mensaje));
+            desalojadas++;
+        }
+    }
+    pthread_mutex_unlock(&mutex_cpus);
+
+    for (int i = 0; i < desalojadas; i++) {
+        sem_wait(&sem_cpus_desalojadas);
+    }
+
+    pthread_mutex_lock(&mutex_kernel_memory);
+    enviar_mensaje(conexion_kernel_memory, OPCODE_COMPACT_ACK, NULL, 0);
+    pthread_mutex_unlock(&mutex_kernel_memory);
+
+    sem_wait(&sem_compactacion_finalizada);
+
+    t_respuesta_memoria respuesta = consultar_memoria(OPCODE_CREATE_SEGMENT, &segmento, sizeof(segmento));
+    free(respuesta.payload);
+
+    t_ejecutar_proceso ejecutar = { .pid = proceso->pid };
+    enviar_mensaje(cpu_solicitante->socket, OPCODE_EXECUTE_PROCESS, &ejecutar, sizeof(ejecutar));
+
+    log_info(logger, "## Fin de compactación");
+    pthread_mutex_unlock(&mutex_planificacion);
+}
+
 void manejar_notificacion(uint32_t opcode, void* payload) {
     switch (opcode)
     {
     case OPCODE_MEMORY_CORRUPTED:
-        // TODO: BSOD → finalizar todos los procesos y terminar el scheduler
-        log_error(logger, "Memoria corrupta detectada");
+        log_error(logger, "Memoria corrupta detectada - BSOD");
+
+        finalizar_lista(cola_new);
+        finalizar_lista(cola_ready);
+        finalizar_lista(cola_exec);
+        finalizar_lista(cola_block);
+        finalizar_lista(cola_susp_ready);
+        finalizar_lista(cola_susp_block);
+
+        if (strcmp(config_kernel_scheduler.planification_algorithm, "CMN") == 0) {
+            for (int i = 0; i < config_kernel_scheduler.queues_quantity; i++) {
+                finalizar_lista(colas_ready_multinivel[i]);
+            }
+        }
+
+        exit(EXIT_FAILURE);
         break;
     case OPCODE_NEW_MS_AVAILABLE: 
         log_info(logger, "Nuevo Memory Stick disponible");
         dessuspender_proceso();
         break;
     case OPCODE_COMPACT_FINISHED:
-        // TODO: reanudar planificacion
+        sem_post(&sem_compactacion_finalizada);
         log_info(logger, "## Fin de compactación");
         break;
     default:
