@@ -6,6 +6,7 @@
 #include <string.h>
 #include <commons/log.h>
 #include <commons/collections/list.h>
+#include <utils/comunicacion_utils.h>
 
 extern t_log* logger;
 
@@ -13,12 +14,7 @@ extern t_log* logger;
 // Protocolo de comunicación — CPU (cliente)
 // ============================================================================
 
-// ----- Header (8 bytes) -----
-
-typedef struct {
-    uint32_t opcode;
-    uint32_t payload_size;
-} __attribute__((packed)) t_header;
+// t_header viene de <utils/comunicacion_utils.h>
 
 // ----- Opcodes: Handshake (0x0001 – 0x00FF) -----
 
@@ -67,6 +63,20 @@ typedef struct {
 #define OPCODE_GET_CONTEXT         0x0303
 #define OPCODE_CONTEXT_RSP         0x0304
 #define OPCODE_SAVE_CONTEXT        0x0305
+
+#define OPCODE_SEGMENT_TABLE      0x0306
+
+typedef struct {
+    uint32_t segment_id;
+    uint32_t base;
+    uint32_t tamanio;
+} __attribute__((packed)) t_segmento;
+
+typedef struct {
+    uint32_t pid;
+    uint32_t cantidad;
+    t_segmento segmentos[];  // cantidad entradas
+} __attribute__((packed)) t_segment_table;
 
 typedef struct {
     uint32_t pid;
@@ -127,18 +137,22 @@ typedef struct {
 
 typedef struct {
     int       socket;
+    uint32_t  base;
     uint32_t  tamanio;
 } t_ms_conexion;
 
-// ============================================================================
-// Bajo nivel — envío / recepción
-// ============================================================================
+typedef struct {
+    uint32_t ip_len;
+    uint32_t puerto;
+    uint32_t base;
+    uint32_t tamanio;
+    char     ip[];
+} __attribute__((packed)) t_new_ms_info;
 
-int enviar_mensaje(int socket, uint32_t opcode, void* payload, uint32_t payload_size);
-int recibir_mensaje(int socket, uint32_t* opcode, void** payload, uint32_t* payload_size);
-
-int send_all(int socket, void* buffer, size_t size);
-int recv_all(int socket, void* buffer, size_t size);
+// ============================================================================
+// Bajo nivel — envío / recepción (vienen de <utils/comunicacion_utils.h>)
+//   enviar_mensaje, recibir_mensaje, enviar_todo, recibir_todo
+// ============================================================================
 
 // ============================================================================
 // Conexión
@@ -168,7 +182,7 @@ int cpu_syscall_mem_free(int socket_ks, uint32_t pid, uint32_t segment_id);
 int cpu_syscall_sleep(int socket_ks, uint32_t pid, uint32_t tiempo_ms);
 int cpu_syscall_stdout(int socket_ks, uint32_t pid, uint32_t dir_logica, uint32_t tamanio);
 int cpu_syscall_stdin(int socket_ks, uint32_t pid, uint32_t dir_logica, uint32_t tamanio);
-int cpu_syscall_init_proc(int socket_ks, uint32_t pid_hijo, uint32_t prioridad, const char* path);
+int cpu_syscall_init_proc(int socket_ks, uint32_t pid_caller, uint32_t pid_hijo, uint32_t prioridad, const char* path);
 int cpu_syscall_exit(int socket_ks, uint32_t pid);
 
 // ============================================================================
@@ -177,6 +191,7 @@ int cpu_syscall_exit(int socket_ks, uint32_t pid);
 
 int cpu_fetch_instruccion(int socket_km, uint32_t pid, uint32_t pc, char** instruccion);
 int cpu_obtener_contexto(int socket_km, uint32_t pid, t_contexto_cpu* contexto);
+int cpu_obtener_tabla_segmentos(int socket_km, uint32_t pid, t_segmento** tabla, uint32_t* cantidad);
 int cpu_guardar_contexto(int socket_km, uint32_t pid, t_contexto_cpu* contexto);
 
 // ============================================================================

@@ -1,5 +1,30 @@
 #include "utils.h"
 
+t_config_kernel_memory config_kernel_memory;
+
+int swap_conexion_fd = -1;
+
+uint32_t tamanio_swap_total;
+uint32_t tamanio_bloque_swap;
+
+t_config* aConfig;
+t_log* logger;
+
+int cpu_fd;
+
+t_list* memory_sticks;
+t_list* huecos_libres;
+t_list* procesos;
+
+uint32_t tamanio_memoria_total;
+
+pthread_mutex_t mutex_memory_sticks;
+pthread_mutex_t mutex_huecos;
+pthread_mutex_t mutex_procesos;
+pthread_mutex_t mutex_comunicacion_swap;
+pthread_mutex_t mutex_bitmap_swap;
+pthread_mutex_t mutex_operaciones_memoria;
+
 
 
 t_config_kernel_memory cargar_configuracion_memory(t_config* config) {
@@ -18,4 +43,20 @@ t_config_kernel_memory cargar_configuracion_memory(t_config* config) {
     config_kernel_memory.compaction_delay = config_get_int_value(config, "COMPACTION_DELAY");
 
     return config_kernel_memory;
+}
+
+void inicializar_estructuras_kernel_memory() {
+    
+    memory_sticks = list_create();
+    huecos_libres = list_create();
+    procesos = list_create();
+
+    tamanio_memoria_total = 0;
+
+    pthread_mutex_init(&mutex_memory_sticks, NULL);
+    pthread_mutex_init(&mutex_huecos, NULL);
+    pthread_mutex_init(&mutex_procesos, NULL);
+    pthread_mutex_init(&mutex_comunicacion_swap, NULL);
+    pthread_mutex_init(&mutex_bitmap_swap, NULL);
+    pthread_mutex_init(&mutex_operaciones_memoria, NULL);
 }

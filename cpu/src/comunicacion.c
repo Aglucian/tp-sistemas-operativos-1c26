@@ -7,147 +7,14 @@
 #include <sys/socket.h>
 #include <netdb.h>
 
-// ============================================================================
-// Helpers de bajo nivel — envío/recepción con transferencia completa
-// ============================================================================
+// Las funciones enviar_mensaje, recibir_mensaje, enviar_todo, recibir_todo,
+// crear_conexion, crear_servidor, cerrar_conexion, buscar_puerto_en_rango
+// vienen de <utils/comunicacion_utils.h>.
 
-int send_all(int socket, void* buffer, size_t size)
-{
-    size_t enviado = 0;
-    while (enviado < size) {
-        int s = send(socket, (char*)buffer + enviado, size - enviado, 0);
-        if (s <= 0)
-            return s;
-        enviado += s;
-    }
-    return enviado;
-}
-
-int recv_all(int socket, void* buffer, size_t size)
-{
-    size_t recibido = 0;
-    while (recibido < size) {
-        int r = recv(socket, (char*)buffer + recibido, size - recibido, MSG_WAITALL);
-        if (r <= 0)
-            return r;
-        recibido += r;
-    }
-    return recibido;
-}
-
-// ============================================================================
-// Envío de mensajes con header (opcode + payload_size) + payload
-// ============================================================================
-
-int enviar_mensaje(int socket, uint32_t opcode, void* payload, uint32_t payload_size)
-{
-    t_header header = { .opcode = opcode, .payload_size = payload_size };
-    uint32_t total_size = sizeof(t_header) + payload_size;
-    void* buffer = malloc(total_size);
-
-    memcpy(buffer, &header, sizeof(t_header));
-    if (payload_size > 0 && payload != NULL) {
-        memcpy((char*)buffer + sizeof(t_header), payload, payload_size);
-    }
-
-    int resultado = send_all(socket, buffer, total_size);
-    free(buffer);
-    return resultado;
-}
-
-// ============================================================================
-// Recepción de mensajes: lee header, devuelve opcode, payload y su tamaño.
-// El caller es responsable de liberar *payload con free().
-// Retorna -1 si hay error o desconexión.
-// ============================================================================
-
-int recibir_mensaje(int socket, uint32_t* opcode, void** payload, uint32_t* payload_size)
-{
-    t_header header;
-
-    int bytes = recv_all(socket, &header, sizeof(t_header));
-    if (bytes <= 0) {
-        *opcode   = 0;
-        *payload  = NULL;
-        *payload_size = 0;
-        return bytes;
-    }
-
-    *opcode       = header.opcode;
-    *payload_size = header.payload_size;
-
-    if (header.payload_size > 0) {
-        *payload = malloc(header.payload_size);
-        bytes = recv_all(socket, *payload, header.payload_size);
-        if (bytes <= 0) {
-            free(*payload);
-            *payload = NULL;
-            *payload_size = 0;
-        }
-    } else {
-        *payload = NULL;
-    }
-
-    return bytes;
-}
-
-// ============================================================================
-// Conexiones TCP
-// ============================================================================
-
-static int _crear_socket_cliente(char* ip, char* puerto, t_log* logger)
-{
-    struct addrinfo hints, *server_info;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family   = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-
-    int err = getaddrinfo(ip, puerto, &hints, &server_info);
-    if (err != 0) {
-        log_error(logger, "Error en getaddrinfo: %s", gai_strerror(err));
-        return -1;
-    }
-
-    int sock = socket(server_info->ai_family, server_info->ai_socktype, server_info->ai_protocol);
-    if (sock == -1) {
-        log_error(logger, "No se pudo crear el socket");
-        freeaddrinfo(server_info);
-        return -1;
-    }
-
-    int result = connect(sock, server_info->ai_addr, server_info->ai_addrlen);
-    freeaddrinfo(server_info);
-
-    if (result == -1) {
-        close(sock);
-        return -1;
-    }
-
-    return sock;
-}
-
-// ---------- Conexión con rango de puertos ----------
-
+// esperar_conexion_rango es un wrapper sobre buscar_puerto_en_rango (misma semantica)
 int esperar_conexion_rango(char* ip, char* puerto_base, char* puerto_fin, t_log* logger)
 {
-    int p_base = atoi(puerto_base);
-    int p_fin  = atoi(puerto_fin);
-
-    for (int p = p_base; p <= p_fin; p++) {
-        char puerto_str[10];
-        snprintf(puerto_str, sizeof(puerto_str), "%d", p);
-        log_info(logger, "Probando conexion en %s:%s ...", ip, puerto_str);
-
-        int sock = _crear_socket_cliente(ip, puerto_str, logger);
-        if (sock != -1) {
-            log_info(logger, "Conexion exitosa en puerto %s", puerto_str);
-            return sock;
-        }
-        log_warning(logger, "Puerto %s no disponible, intentando siguiente...", puerto_str);
-    }
-
-    log_error(logger, "No se encontro ningun servidor en el rango %s-%s", puerto_base, puerto_fin);
-    return -1;
+    return buscar_puerto_en_rango(ip, puerto_base, puerto_fin, logger);
 }
 
 // ---------- Handshake ----------
@@ -203,7 +70,7 @@ int cpu_handshake_ks(int socket, char* cpu_id)
 int cpu_conectar_km(char* ip, char* puerto, char* cpu_id, t_log* logger)
 {
     log_info(logger, "Conectando a Kernel Memory en %s:%s ...", ip, puerto);
-    int sock = _crear_socket_cliente(ip, puerto, logger);
+    int sock = crear_conexion(ip, puerto, logger);
     if (sock == -1) {
         log_error(logger, "No se pudo conectar a Kernel Memory");
         return -1;
@@ -221,7 +88,7 @@ int cpu_conectar_km(char* ip, char* puerto, char* cpu_id, t_log* logger)
 int cpu_conectar_ks(char* ip, char* puerto, char* cpu_id, t_log* logger)
 {
     log_info(logger, "Conectando a Kernel Scheduler en %s:%s ...", ip, puerto);
-    int sock = _crear_socket_cliente(ip, puerto, logger);
+    int sock = crear_conexion(ip, puerto, logger);
     if (sock == -1) {
         log_error(logger, "No se pudo conectar a Kernel Scheduler");
         return -1;
@@ -239,7 +106,7 @@ int cpu_conectar_ks(char* ip, char* puerto, char* cpu_id, t_log* logger)
 int cpu_conectar_ms(char* ip, char* puerto, char* cpu_id, t_log* logger)
 {
     log_info(logger, "Conectando a Memory Stick en %s:%s ...", ip, puerto);
-    int sock = _crear_socket_cliente(ip, puerto, logger);
+    int sock = crear_conexion(ip, puerto, logger);
     if (sock == -1) {
         log_error(logger, "No se pudo conectar a Memory Stick");
         return -1;
@@ -322,12 +189,20 @@ int cpu_check_interrupt(int socket_ks, t_tipo_interrupcion* tipo)
     uint32_t opcode, size;
     void*    payload;
 
-    int bytes = recv(socket_ks, NULL, 0, MSG_PEEK | MSG_DONTWAIT);
-    if (bytes == 0) {
+    char peek_byte;
+    int bytes;
+    do {
+        bytes = recv(socket_ks, &peek_byte, 1, MSG_PEEK | MSG_DONTWAIT);
+    } while (bytes < 0 && errno == EINTR);
+    if (bytes > 0) {
+        // hay datos → leer mensaje abajo
+    } else if (bytes == 0) {
         return -1;
-    }
-    if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+    } else if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
         return 0;
+    } else {
+        log_error(logger, "cpu_check_interrupt: error en peek (errno=%d)", errno);
+        return -1;
     }
 
     if (recibir_mensaje(socket_ks, &opcode, &payload, &size) <= 0) {
@@ -341,6 +216,13 @@ int cpu_check_interrupt(int socket_ks, t_tipo_interrupcion* tipo)
         return 1;
     }
 
+    if (opcode == OPCODE_EXECUTE_PROCESS) {
+        log_warning(logger, "cpu_check_interrupt: OPCODE_EXECUTE_PROCESS recibido mid-ejecucion. Descartando (BUG KS?).");
+    } else if (opcode == OPCODE_WAIT_PROCESS) {
+        log_warning(logger, "cpu_check_interrupt: OPCODE_WAIT_PROCESS recibido mid-ejecucion. Descartando.");
+    } else {
+        log_warning(logger, "cpu_check_interrupt: opcode 0x%04X inesperado mid-ejecucion. Descartando.", opcode);
+    }
     free(payload);
     return 0;
 }
@@ -369,7 +251,7 @@ static int _enviar_syscall_generica(int socket_ks, uint32_t pid, const char* mot
         memcpy((char*)buffer + sizeof(t_header) + sizeof(devuelto) + sizeof(t_header), payload_syscall, size_syscall);
     }
 
-    int resultado = send_all(socket_ks, buffer, total_size);
+    int resultado = enviar_todo(socket_ks, buffer, total_size);
     free(buffer);
     return resultado;
 }
@@ -490,7 +372,7 @@ int cpu_syscall_stdin(int socket_ks, uint32_t pid, uint32_t dir_logica, uint32_t
     return r;
 }
 
-int cpu_syscall_init_proc(int socket_ks, uint32_t pid_hijo, uint32_t prioridad, const char* path)
+int cpu_syscall_init_proc(int socket_ks, uint32_t pid_caller, uint32_t pid_hijo, uint32_t prioridad, const char* path)
 {
     uint32_t path_len = strlen(path) + 1;
     uint32_t size = sizeof(uint32_t) * 3 + path_len;
@@ -502,7 +384,7 @@ int cpu_syscall_init_proc(int socket_ks, uint32_t pid_hijo, uint32_t prioridad, 
     memcpy((char*)buffer + offset, &path_len, sizeof(uint32_t)); offset += sizeof(uint32_t);
     memcpy((char*)buffer + offset, path, path_len);
 
-    int r = _enviar_syscall_generica(socket_ks, pid_hijo, "SYSCALL", OPCODE_SYSCALL_INIT_PROC, buffer, size);
+    int r = _enviar_syscall_generica(socket_ks, pid_caller, "SYSCALL", OPCODE_SYSCALL_INIT_PROC, buffer, size);
     free(buffer);
     return r;
 }
@@ -565,6 +447,7 @@ int cpu_obtener_contexto(int socket_km, uint32_t pid, t_contexto_cpu* contexto)
 
     if (opcode == OPCODE_CONTEXT_RSP && size >= sizeof(t_contexto_cpu)) {
         memcpy(contexto, payload, sizeof(t_contexto_cpu));
+        log_info(logger, "## PID: %u - PC recibido en CONTEXT_RSP: %u", pid, contexto->pc);
         free(payload);
         return 0;
     }
@@ -574,8 +457,58 @@ int cpu_obtener_contexto(int socket_km, uint32_t pid, t_contexto_cpu* contexto)
     return -1;
 }
 
+int cpu_obtener_tabla_segmentos(int socket_km, uint32_t pid, t_segmento** tabla, uint32_t* cantidad)
+{
+    if (tabla == NULL || cantidad == NULL) {
+        return -1;
+    }
+    *tabla    = NULL;
+    *cantidad = 0;
+
+    uint32_t pid_envio = pid;
+    if (enviar_mensaje(socket_km, OPCODE_SEGMENT_TABLE, &pid_envio, sizeof(pid_envio)) <= 0) {
+        log_error(logger, "Error enviando SEGMENT_TABLE");
+        return -1;
+    }
+
+    uint32_t opcode, size;
+    void*    payload;
+
+    if (recibir_mensaje(socket_km, &opcode, &payload, &size) <= 0) {
+        log_error(logger, "Error recibiendo SEGMENT_TABLE_RSP");
+        return -1;
+    }
+
+    if (opcode != OPCODE_SEGMENT_TABLE || size < sizeof(t_segment_table)) {
+        free(payload);
+        log_error(logger, "Respuesta inesperada de KM: opcode=0x%04X size=%u", opcode, size);
+        return -1;
+    }
+
+    t_segment_table* hdr = (t_segment_table*) payload;
+    if (hdr->cantidad == 0) {
+        free(payload);
+        return 0;
+    }
+
+    size_t esperado = sizeof(t_segment_table) + (size_t) hdr->cantidad * sizeof(t_segmento);
+    if ((size_t) size < esperado) {
+        free(payload);
+        log_error(logger, "SEGMENT_TABLE: payload chico (size=%u esperado>=%zu)", size, esperado);
+        return -1;
+    }
+
+    *tabla    = malloc((size_t) hdr->cantidad * sizeof(t_segmento));
+    *cantidad = hdr->cantidad;
+    memcpy(*tabla, hdr->segmentos, (size_t) hdr->cantidad * sizeof(t_segmento));
+
+    free(payload);
+    return 0;
+}
+
 int cpu_guardar_contexto(int socket_km, uint32_t pid, t_contexto_cpu* contexto)
 {
+    log_info(logger, "## PID: %u - PC enviado en SAVE_CONTEXT: %u", pid, contexto->pc);
     uint32_t size = sizeof(uint32_t) + sizeof(t_contexto_cpu);
     void* buffer = malloc(size);
     uint32_t offset = 0;
@@ -613,6 +546,9 @@ int cpu_guardar_contexto(int socket_km, uint32_t pid, t_contexto_cpu* contexto)
 
 int cpu_ms_leer(int socket_ms, uint32_t dir_fisica, uint32_t tamanio, void** datos, uint32_t* tamanio_leido)
 {
+    *datos         = NULL;
+    *tamanio_leido = 0;
+
     t_ms_leer solicitud;
     solicitud.direccion_fisica = dir_fisica;
     solicitud.tamanio          = tamanio;
@@ -684,9 +620,20 @@ int cpu_procesar_nuevo_ms(int socket_km, t_list** lista_ms, char* cpu_id, t_log*
     uint32_t opcode, size;
     void*    payload;
 
-    int bytes = recv(socket_km, NULL, 0, MSG_PEEK | MSG_DONTWAIT);
-    if (bytes == 0)  return -1;
-    if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
+    char peek_byte;
+    int bytes;
+    do {
+        bytes = recv(socket_km, &peek_byte, 1, MSG_PEEK | MSG_DONTWAIT);
+    } while (bytes < 0 && errno == EINTR);
+    if (bytes > 0) {
+        // hay datos → leer mensaje abajo
+    } else if (bytes == 0) {
+        return -1;
+    } else if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        return 0;
+    } else {
+        return -1;
+    }
 
     if (recibir_mensaje(socket_km, &opcode, &payload, &size) <= 0) {
         return -1;
@@ -697,19 +644,38 @@ int cpu_procesar_nuevo_ms(int socket_km, t_list** lista_ms, char* cpu_id, t_log*
         return 0;
     }
 
+    if (size < sizeof(uint32_t) * 4) {
+        log_error(logger, "NEW_MS_INFO: payload demasiado chico (%u bytes)", size);
+        free(payload);
+        return -1;
+    }
+
     uint32_t ip_len;
     uint32_t puerto;
-    memcpy(&ip_len, payload, sizeof(uint32_t));
-    memcpy(&puerto, (char*)payload + sizeof(uint32_t), sizeof(uint32_t));
+    uint32_t base;
+    uint32_t tamanio_ms;
+    memcpy(&ip_len,    payload,                                     sizeof(uint32_t));
+    memcpy(&puerto,    (char*)payload + sizeof(uint32_t),           sizeof(uint32_t));
+    memcpy(&base,      (char*)payload + sizeof(uint32_t) * 2,       sizeof(uint32_t));
+    memcpy(&tamanio_ms,(char*)payload + sizeof(uint32_t) * 3,       sizeof(uint32_t));
+
+    if (ip_len == 0 || ip_len >= 64 ||
+        (sizeof(uint32_t) * 4 + ip_len) > size) {
+        log_error(logger, "NEW_MS_INFO: ip_len inválido (%u, size=%u)", ip_len, size);
+        free(payload);
+        return -1;
+    }
 
     char ip[64];
     memset(ip, 0, sizeof(ip));
-    memcpy(ip, (char*)payload + sizeof(uint32_t) * 2, ip_len);
+    memcpy(ip, (char*)payload + sizeof(uint32_t) * 4, ip_len);
+    ip[ip_len] = '\0';
     free(payload);
 
     char puerto_str[10];
     snprintf(puerto_str, sizeof(puerto_str), "%d", puerto);
-    log_info(logger, "Nuevo Memory Stick detectado: %s:%s", ip, puerto_str);
+    log_info(logger, "Nuevo Memory Stick detectado: %s:%s (base=%u, tamanio=%u)",
+             ip, puerto_str, base, tamanio_ms);
 
     int socket_ms = cpu_conectar_ms(ip, puerto_str, cpu_id, logger);
     if (socket_ms == -1) {
@@ -719,7 +685,8 @@ int cpu_procesar_nuevo_ms(int socket_km, t_list** lista_ms, char* cpu_id, t_log*
 
     t_ms_conexion* nuevo_ms = malloc(sizeof(t_ms_conexion));
     nuevo_ms->socket  = socket_ms;
-    nuevo_ms->tamanio = 0;
+    nuevo_ms->base    = base;
+    nuevo_ms->tamanio = tamanio_ms;
 
     if (*lista_ms == NULL) {
         *lista_ms = list_create();
