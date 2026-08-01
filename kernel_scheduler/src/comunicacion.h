@@ -170,6 +170,15 @@ typedef struct {
 } __attribute__((packed)) t_io_sleep;
 
 typedef struct {
+    t_pcb*   proceso;
+    char     tipo[MAX_IO_TYPE_LEN];
+    uint32_t opcode;
+    void*    payload;
+    uint32_t payload_size;
+    uint32_t direccion_stdin;
+} t_pedido_io;
+
+typedef struct {
     char tipo[MAX_IO_TYPE_LEN];
     int socket;
     bool ocupada;
@@ -251,11 +260,13 @@ typedef struct {
 extern t_list* cpus;
 extern t_list* ios;
 extern t_list* cola_block;
+extern t_list* cola_espera_io;
 extern int conexion_kernel_memory;
 extern pthread_mutex_t mutex_cpus;
 extern pthread_mutex_t mutex_ios;
 extern pthread_mutex_t mutex_kernel_memory;
 extern pthread_mutex_t mutex_cola_block;
+extern pthread_mutex_t mutex_cola_espera_io;
 extern sem_t sem_respuesta_memoria;
 
 void* servidor_cpu(void* arg);
@@ -273,5 +284,7 @@ t_respuesta_memoria consultar_memoria(uint32_t opcode, void* payload, uint32_t s
 void mutex_lock(t_cpu* cpu, t_pcb* proceso, char* nombre);
 void mutex_unlock(t_cpu* cpu, t_pcb* proceso, char* nombre);
 void intentar_desalojar(t_pcb* proceso);
+t_pedido_io* sacar_pedido_io_por_tipo(char* tipo);
+void gestionar_pedido_io(char* tipo, t_pcb* proceso, uint32_t opcode, void* payload, uint32_t size, uint32_t direccion_stdin);
 
 #endif

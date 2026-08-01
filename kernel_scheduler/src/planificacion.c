@@ -91,6 +91,22 @@ void devolver_a_ready(t_pcb* proceso) {
     encolar_proceso_en_ready(proceso);
 }
 
+void reubicar_en_ready(t_pcb* proceso) {
+    if (strcmp(config_kernel_scheduler.planification_algorithm, "CMN") != 0) {
+        return;
+    }
+
+    for (int i = 0; i < config_kernel_scheduler.queues_quantity; i++) {
+        pthread_mutex_lock(&mutex_cola_ready_multinivel[i]);
+        list_remove_element(colas_ready_multinivel[i], proceso);
+        pthread_mutex_unlock(&mutex_cola_ready_multinivel[i]);
+    }
+
+    pthread_mutex_lock(&mutex_cola_ready_multinivel[proceso->prioridad_actual]);
+    list_add(colas_ready_multinivel[proceso->prioridad_actual], proceso);
+    pthread_mutex_unlock(&mutex_cola_ready_multinivel[proceso->prioridad_actual]);
+}
+
 t_pcb* proximo_proceso_a_ejecutar() {
     if (strcmp(config_kernel_scheduler.planification_algorithm, "CMN") == 0) {
         for (int i = 0; i < config_kernel_scheduler.queues_quantity; i++) {

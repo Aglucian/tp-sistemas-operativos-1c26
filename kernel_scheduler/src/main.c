@@ -15,6 +15,7 @@ t_list** colas_ready_multinivel;
 t_list* cpus;
 t_list* ios;
 t_list* mutexes;
+t_list* cola_espera_io;
 
 // Semaforos
 pthread_mutex_t mutex_cola_new = PTHREAD_MUTEX_INITIALIZER;
@@ -29,6 +30,7 @@ pthread_mutex_t mutex_cpus = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_kernel_memory = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_ios = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_mutexes = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mutex_cola_espera_io = PTHREAD_MUTEX_INITIALIZER;
 
 sem_t sem_procesos_en_new;
 sem_t sem_procesos_en_ready;

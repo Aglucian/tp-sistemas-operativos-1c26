@@ -65,5 +65,6 @@ void bloquear_proceso(t_pcb* proceso);
 void dessuspender_proceso();
 void crear_mutex(char* nombre);
 t_mutex* buscar_mutex_por_nombre(char* nombre);
+void reubicar_en_ready(t_pcb* proceso);
 
 #endif

@@ -271,7 +271,21 @@ void* manejar_io(void* arg) {
 
         free(payload);
 
-        // TODO: si había un proceso esperando esta IO, asignárselo ahora
+        pthread_mutex_lock(&mutex_cola_espera_io);
+        t_pedido_io* pedido = sacar_pedido_io_por_tipo(io->tipo);
+        pthread_mutex_unlock(&mutex_cola_espera_io);
+
+        if (pedido != NULL) {
+            pthread_mutex_lock(&mutex_ios);
+            io->ocupada = true;
+            io->proceso_actual = pedido->proceso;
+            io->direccion_stdin = pedido->direccion_stdin;
+            pthread_mutex_unlock(&mutex_ios);
+
+            enviar_mensaje(io->socket, pedido->opcode, pedido->payload, pedido->payload_size);
+            free(pedido->payload);
+            free(pedido);
+        } 
     }
 
     return NULL;
@@ -341,17 +355,9 @@ void atender_syscall(t_cpu* cpu, t_pcb* proceso) {
         log_info(logger, "## (%d) - Solicitó syscall: SLEEP", proceso->pid);
 
         liberar_cpu(cpu);
-
         bloquear_proceso(proceso);
-
-        t_io* io =  buscar_io_libre("SLEEP", proceso);
-        if (io != NULL) {
-            t_io_sleep mensaje = {.pid = proceso->pid, .tiempo_ms = syscall_sleep->tiempo_ms};
-            enviar_mensaje(io->socket, OPCODE_IO_SLEEP, &mensaje, sizeof(mensaje));
-        } else {
-            // TODO: no hay IO SLEEP libre → encolar el proceso a esperar
-            log_warning(logger, "No hay IO SLEEP libre para PID %d", proceso->pid);
-        }
+        t_io_sleep mensaje = { .pid = proceso->pid, .tiempo_ms = syscall_sleep->tiempo_ms };
+        gestionar_pedido_io("SLEEP", proceso, OPCODE_IO_SLEEP, &mensaje, sizeof(mensaje), 0);
         break;
     }
 
@@ -364,26 +370,20 @@ void atender_syscall(t_cpu* cpu, t_pcb* proceso) {
 
         t_leer_memoria pedido = { .pid = syscall_stdout->pid, .direccion_logica = syscall_stdout->direccion_logica, .tamanio = syscall_stdout->tamanio};
         t_respuesta_memoria respuesta = consultar_memoria(OPCODE_READ_MEMORY, &pedido, sizeof(pedido));
-
         t_leer_memoria_respuesta* datos = (t_leer_memoria_respuesta*) respuesta.payload;
 
-        t_io* io = buscar_io_libre("STDOUT", proceso);
-        if (io != NULL) {
-            uint32_t size = sizeof(uint32_t) * 2 + datos->tamanio;
-            void* buffer = malloc(size);
-            uint32_t offset = 0;
-            memcpy(buffer + offset, &proceso->pid, sizeof(uint32_t));
-            offset += sizeof(uint32_t);
-            memcpy(buffer + offset, &datos->tamanio, sizeof(uint32_t));
-            offset += sizeof(uint32_t);
-            memcpy(buffer + offset, datos->datos, datos->tamanio);
-            enviar_mensaje(io->socket, OPCODE_IO_STDOUT, buffer, size);
-            free(buffer);
-        } else {
-            // TODO: cola de espera de IO STDOUT
-            log_warning(logger, "No hay IO STDOUT libre para PID %d", proceso->pid);
-        }
+        uint32_t size = sizeof(uint32_t) * 2 + datos->tamanio;
+        void* buffer = malloc(size);
+        uint32_t offset = 0;
+        memcpy(buffer + offset, &proceso->pid, sizeof(uint32_t));
+        offset += sizeof(uint32_t);
+        memcpy(buffer + offset, &datos->tamanio, sizeof(uint32_t));
+        offset += sizeof(uint32_t);
+        memcpy(buffer + offset, datos->datos, datos->tamanio);
 
+        gestionar_pedido_io("STDOUT", proceso, OPCODE_IO_STDOUT, buffer, size, 0);
+        
+        free(buffer);
         free(respuesta.payload);
         break;
     }
@@ -394,16 +394,8 @@ void atender_syscall(t_cpu* cpu, t_pcb* proceso) {
 
         liberar_cpu(cpu);
         bloquear_proceso(proceso);
-
-        t_io* io = buscar_io_libre("STDIN", proceso);
-        if (io != NULL) {
-            io->direccion_stdin = syscall_stdin->direccion_logica;
-
-            t_io_stdin mensaje = { .pid = proceso->pid, .tamanio_a_leer= syscall_stdin->tamanio};
-            enviar_mensaje(io->socket, OPCODE_IO_STDIN, &mensaje, sizeof(mensaje));
-        } else {
-            // TODO: cola de espera
-        }
+        t_io_stdin mensaje = { .pid = proceso->pid, .tamanio_a_leer = syscall_stdin->tamanio};
+        gestionar_pedido_io("STDIN", proceso, OPCODE_IO_STDIN, &mensaje, sizeof(mensaje), syscall_stdin->direccion_logica);
         break;
     }
 
@@ -480,6 +472,10 @@ void mutex_lock(t_cpu* cpu, t_pcb* proceso, char* nombre) {
         if (proceso->prioridad_actual < mutex->duenio->prioridad_actual) {
             log_info(logger, "## (%d) Hereda la prioridad de (%d): %d -> %d", mutex->duenio->pid, proceso->pid, mutex->duenio->prioridad_actual, proceso->prioridad_actual);
             mutex->duenio->prioridad_actual = proceso->prioridad_actual;
+
+            if (mutex->duenio->estado == READY) {
+                reubicar_en_ready(mutex->duenio);
+            }
         }
 
         cambiar_estado_proceso(proceso, BLOCKED);
@@ -548,6 +544,39 @@ void intentar_desalojar(t_pcb* proceso) {
     }
 
     pthread_mutex_unlock(&mutex_cpus);
+}
+
+t_pedido_io* sacar_pedido_io_por_tipo(char* tipo) {
+    for (int i = 0; i < list_size(cola_espera_io); i++) {
+        t_pedido_io* pedido = list_get(cola_espera_io, i);
+        if (strcmp(pedido->tipo, tipo) == 0) {
+            list_remove(cola_espera_io, i);
+            return pedido;
+        }
+    }
+    return NULL;
+}
+
+void gestionar_pedido_io(char* tipo, t_pcb* proceso, uint32_t opcode, void* payload, uint32_t size, uint32_t direccion_stdin) {
+    t_io* io = buscar_io_libre(tipo, proceso);
+
+    if (io != NULL) {
+        io->direccion_stdin = direccion_stdin;
+        enviar_mensaje(io->socket, opcode, payload, size);
+    } else {
+        t_pedido_io* pedido = malloc(sizeof(t_pedido_io));
+        pedido->proceso = proceso;
+        strcpy(pedido->tipo, tipo);
+        pedido->opcode = opcode;
+        pedido->payload = malloc(size);
+        memcpy(pedido->payload, payload, size);
+        pedido->payload_size = size;
+        pedido->direccion_stdin = direccion_stdin;
+
+        pthread_mutex_lock(&mutex_cola_espera_io);
+        list_add(cola_espera_io, pedido);
+        pthread_mutex_unlock(&mutex_cola_espera_io);
+    }
 }
 
 void manejar_notificacion(uint32_t opcode, void* payload) {
