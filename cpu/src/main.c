@@ -223,12 +223,18 @@ int main(int argc, char* argv[])
 
             // --- Fetch instruccion ---
             char* instruccion = NULL;
-            if (cpu_fetch_instruccion(socket_km, pid, contexto.pc, &instruccion) != 0) {
+            uint32_t pc_fetch = contexto.pc;
+            log_info(logger, "## PID: %d - PC antes de FETCH: %u", pid, pc_fetch);
+            if (cpu_fetch_instruccion(socket_km, pid, pc_fetch, &instruccion) != 0) {
                 log_error(logger, "Error en fetch de instruccion");
                 break;
             }
 
-            log_info(logger, "PID=%d PC=%d Instruccion: %s", pid, contexto.pc, instruccion);
+            contexto.pc++;
+            g_contexto = contexto;
+            log_info(logger, "## PID: %d - PC despues del incremento: %u", pid, contexto.pc);
+
+            log_info(logger, "PID=%d PC=%u Instruccion: %s", pid, pc_fetch, instruccion);
 
             // --- Procesar NEW_MS_INFO si llega en el socket de KM ---
             cpu_procesar_nuevo_ms(socket_km, &lista_ms, cpu_id, logger);
@@ -247,10 +253,11 @@ int main(int argc, char* argv[])
             };
 
             t_resultado_instruccion r = decodificar_y_ejecutar(instruccion, &contexto, &ejec);
+            g_contexto = contexto;
             free(instruccion);
 
             if (r == R_CONTINUAR) {
-                contexto.pc++;
+                // El PC ya fue incrementado inmediatamente despues del FETCH.
             } else if (r == R_JUMP) {
                 // El PC ya quedó seteado por la instrucción
             } else if (r == R_ERROR) {
