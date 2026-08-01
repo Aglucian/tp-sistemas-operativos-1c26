@@ -67,5 +67,7 @@ void dessuspender_proceso();
 void crear_mutex(char* nombre);
 t_mutex* buscar_mutex_por_nombre(char* nombre);
 void reubicar_en_ready(t_pcb* proceso);
+void devolver_al_inicio_de_ready(t_pcb* proceso);
+void finalizar_lista(t_list* lista);
 
 #endif

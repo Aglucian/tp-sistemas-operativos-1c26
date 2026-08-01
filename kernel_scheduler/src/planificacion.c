@@ -123,6 +123,9 @@ void* planificador_corto_plazo(void* args) {
         sem_wait(&sem_procesos_en_ready);
         sem_wait(&sem_cpus_disponibles);
 
+        pthread_mutex_lock(&mutex_planificacion);
+        pthread_mutex_unlock(&mutex_planificacion);
+
         t_pcb* proceso = proximo_proceso_a_ejecutar();
         t_cpu* cpu = asignar_cpu_libre(proceso);
         cambiar_estado_proceso(proceso, EXEC);
@@ -173,6 +176,27 @@ void devolver_a_ready(t_pcb* proceso) {
 
     cambiar_estado_proceso(proceso, READY);
     encolar_proceso_en_ready(proceso);
+}
+
+void devolver_al_inicio_de_ready(t_pcb* proceso) {
+    pthread_mutex_lock(&mutex_cola_exec);
+    list_remove_element(cola_exec, proceso);
+    pthread_mutex_unlock(&mutex_cola_exec);
+
+    cambiar_estado_proceso(proceso, READY);
+
+    if (strcmp(config_kernel_scheduler.planification_algorithm, "CMN") == 0) {
+        int prioridad = proceso->prioridad_actual;
+        pthread_mutex_lock(&mutex_cola_ready_multinivel[prioridad]);
+        list_add_in_index(colas_ready_multinivel[prioridad], 0, proceso);
+        pthread_mutex_unlock(&mutex_cola_ready_multinivel[prioridad]);
+    }
+    else {
+        pthread_mutex_lock(&mutex_cola_ready);
+        list_add_in_index(cola_ready, 0, proceso);
+        pthread_mutex_unlock(&mutex_cola_ready);
+    }
+    sem_post(&sem_procesos_en_ready);
 }
 
 void reubicar_en_ready(t_pcb* proceso) {
@@ -388,4 +412,13 @@ void cambiar_estado_proceso(t_pcb* proceso, t_estado nuevo_estado) {
     log_info(logger, "## (%d) Pasa del estado %s al estado %s", proceso->pid, estado_a_string(proceso->estado), estado_a_string(nuevo_estado));
     proceso->estado = nuevo_estado;
     proceso->tiempo_estado = time(NULL);
+}
+
+void finalizar_lista(t_list* lista) {
+    while (!list_is_empty(lista)) {
+        t_pcb* proceso = list_remove(lista, 0);
+        log_info(logger, "## (%d) - Finalizó su ejecución con motivo de MEMORY_CORRUPTED", proceso->pid);
+        free(proceso->path);
+        free(proceso);
+    }
 }
