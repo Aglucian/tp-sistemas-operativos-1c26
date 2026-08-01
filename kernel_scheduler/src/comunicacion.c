@@ -232,20 +232,24 @@ void* manejar_io(void* arg) {
         if (opcode == OPCODE_IO_STDIN_RSP) {
             t_io_stdin_respuesta* rsp = (t_io_stdin_respuesta*) payload;
 
-            uint32_t size = sizeof(uint32_t) * 3 + rsp->tamanio_leido;
-            void* buffer = malloc(size);
-            uint32_t offset = 0;
-            memcpy((char*)buffer + offset, &proceso->pid, sizeof(uint32_t));
-            offset += sizeof(uint32_t);
-            memcpy((char*)buffer + offset, &io->direccion_stdin, sizeof(uint32_t));
-            offset += sizeof(uint32_t);
-            memcpy((char*)buffer + offset, &rsp->tamanio_leido, sizeof(uint32_t));
-            offset += sizeof(uint32_t);
-            memcpy((char*)buffer + offset, rsp->datos, rsp->tamanio_leido);
+            if (rsp->tamanio_leido > 0) {
+                uint32_t size = sizeof(uint32_t) * 3 + rsp->tamanio_leido;
+                void* buffer = malloc(size);
+                uint32_t offset = 0;
+                memcpy((char*)buffer + offset, &proceso->pid, sizeof(uint32_t));
+                offset += sizeof(uint32_t);
+                memcpy((char*)buffer + offset, &io->direccion_stdin, sizeof(uint32_t));
+                offset += sizeof(uint32_t);
+                memcpy((char*)buffer + offset, &rsp->tamanio_leido, sizeof(uint32_t));
+                offset += sizeof(uint32_t);
+                memcpy((char*)buffer + offset, rsp->datos, rsp->tamanio_leido);
 
-            t_respuesta_memoria respuesta = consultar_memoria(OPCODE_WRITE_MEMORY, buffer, size);
-            free(respuesta.payload);
-            free(buffer);
+                t_respuesta_memoria respuesta = consultar_memoria(OPCODE_WRITE_MEMORY, buffer, size);
+                free(respuesta.payload);
+                free(buffer);
+            } else {
+                log_warning(logger, "STDIN de PID %d no leyó datos, no se escribe en memoria", proceso->pid);
+            }
         }
 
         pthread_mutex_lock(&mutex_cola_block);
@@ -276,6 +280,8 @@ void* manejar_io(void* arg) {
             pthread_mutex_lock(&mutex_cola_susp_ready);
             list_add(cola_susp_ready, proceso);
             pthread_mutex_unlock(&mutex_cola_susp_ready);
+
+            dessuspender_proceso();
         }
 
         free(payload);
@@ -315,23 +321,10 @@ void atender_syscall(t_cpu* cpu, t_pcb* proceso) {
         t_syscall_init_proc* syscall_init_proc = (t_syscall_init_proc*) payload;
         log_info(logger, "## (%d) - Solicitó syscall: INIT_PROC", proceso->pid);
 
-        crear_proceso(syscall_init_proc->path, syscall_init_proc->prioridad, proceso->pid);
+        crear_proceso(syscall_init_proc->path, syscall_init_proc->prioridad, -1);
 
-        pthread_mutex_lock(&mutex_cola_exec);
-        list_remove_element(cola_exec, proceso);
-        pthread_mutex_unlock(&mutex_cola_exec);
-
-        pthread_mutex_lock(&mutex_cola_esperando_hijo);
-        list_add(cola_procesos_esperando_hijo, proceso);
-        pthread_mutex_unlock(&mutex_cola_esperando_hijo);
-
-        pthread_mutex_lock(&mutex_cpus);
-        cpu->proceso_ejecutando = NULL;
-        pthread_mutex_unlock(&mutex_cpus);
-        sem_post(&sem_cpus_disponibles);
-
-        cambiar_estado_proceso(proceso, BLOCKED);
-        log_info(logger, "## (%d) bloqueado esperando a su hijo", proceso->pid);
+        t_ejecutar_proceso ejecutar = { .pid = proceso->pid };
+        enviar_mensaje(cpu->socket, OPCODE_EXECUTE_PROCESS, &ejecutar, sizeof(ejecutar));
         break;
     }
     case OPCODE_SYSCALL_MEM_FREE: {

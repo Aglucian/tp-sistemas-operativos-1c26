@@ -189,17 +189,18 @@ int cpu_check_interrupt(int socket_ks, t_tipo_interrupcion* tipo)
     uint32_t opcode, size;
     void*    payload;
 
+    char peek_byte;
     int bytes;
     do {
-        bytes = recv(socket_ks, NULL, 0, MSG_PEEK | MSG_DONTWAIT);
+        bytes = recv(socket_ks, &peek_byte, 1, MSG_PEEK | MSG_DONTWAIT);
     } while (bytes < 0 && errno == EINTR);
-    if (bytes == 0) {
+    if (bytes > 0) {
+        // hay datos → leer mensaje abajo
+    } else if (bytes == 0) {
         return -1;
-    }
-    if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+    } else if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
         return 0;
-    }
-    if (bytes < 0) {
+    } else {
         log_error(logger, "cpu_check_interrupt: error en peek (errno=%d)", errno);
         return -1;
     }
@@ -619,12 +620,20 @@ int cpu_procesar_nuevo_ms(int socket_km, t_list** lista_ms, char* cpu_id, t_log*
     uint32_t opcode, size;
     void*    payload;
 
+    char peek_byte;
     int bytes;
     do {
-        bytes = recv(socket_km, NULL, 0, MSG_PEEK | MSG_DONTWAIT);
+        bytes = recv(socket_km, &peek_byte, 1, MSG_PEEK | MSG_DONTWAIT);
     } while (bytes < 0 && errno == EINTR);
-    if (bytes == 0)  return -1;
-    if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
+    if (bytes > 0) {
+        // hay datos → leer mensaje abajo
+    } else if (bytes == 0) {
+        return -1;
+    } else if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        return 0;
+    } else {
+        return -1;
+    }
 
     if (recibir_mensaje(socket_km, &opcode, &payload, &size) <= 0) {
         return -1;

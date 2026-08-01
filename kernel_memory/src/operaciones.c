@@ -1130,8 +1130,6 @@ void atender_lectura_datos(const void* payload, uint32_t payload_size, int socke
 }
 
 void atender_escritura_datos(const void* payload, uint32_t payload_size, int socket) {
-    (void) socket;
-
     int32_t pid;
     uint32_t direccion_logica;
     uint32_t tamanio;
@@ -1142,6 +1140,7 @@ void atender_escritura_datos(const void* payload, uint32_t payload_size, int soc
     if (payload == NULL || payload_size < tamanio_metadatos) {
 
         log_error(logger,"No se pudieron recibir los datos de escritura");
+        enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
         return;
     }
 
@@ -1155,6 +1154,7 @@ void atender_escritura_datos(const void* payload, uint32_t payload_size, int soc
 
     if (tamanio == 0 || tamanio != payload_size - tamanio_metadatos) {
         log_error(logger,"Tamaño inválido para los bytes de escritura");
+        enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
         return;
     }
 
@@ -1181,6 +1181,8 @@ void atender_escritura_datos(const void* payload, uint32_t payload_size, int soc
             tamanio
         );
     }
+
+    enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
 }
 
 // ---- SUSPENCION DE PROCESO ----
