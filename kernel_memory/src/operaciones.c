@@ -1208,71 +1208,113 @@ void atender_suspension_proceso(const void* payload, uint32_t payload_size, int 
 
 }
 
+// Envia el proceso ENTERO a SWAP en un solo mensaje (protocolo per-proceso, doc KM-SWAP):
+// OP_SWAP_SUSPEND { pid, tamanio, datos } -> OP_SWAP_SUSPEND_ACK { pid, exito }.
+// SWAP administra los bloques (First-Fit); KM ya no maneja numeros de bloque.
+bool enviar_proceso_a_swap(uint32_t pid, const void* datos, uint32_t tamanio) {
+    enum { OP_SWAP_SUSPEND = 0x0601, OP_SWAP_SUSPEND_ACK = 0x0602 };
+
+    if (swap_conexion_fd < 0 || datos == NULL || tamanio == 0) {
+        return false;
+    }
+
+    uint32_t payload_size = sizeof(uint32_t) * 2 + tamanio;   // pid + tamanio + datos
+    void* payload = malloc(payload_size);
+    if (payload == NULL) return false;
+
+    memcpy(payload, &pid, sizeof(uint32_t));
+    memcpy((char*)payload + sizeof(uint32_t), &tamanio, sizeof(uint32_t));
+    memcpy((char*)payload + sizeof(uint32_t) * 2, datos, tamanio);
+
+    t_header header = { .opcode = OP_SWAP_SUSPEND, .payload_size = payload_size };
+    t_header resp;
+    uint8_t buf[sizeof(uint32_t) + sizeof(uint8_t)];
+    uint32_t pid_resp = 0;
+    uint8_t  exito    = 0;
+    bool     ok       = false;
+
+    pthread_mutex_lock(&mutex_comunicacion_swap);
+
+    if (swap_conexion_fd >= 0 &&
+        enviar_todo(swap_conexion_fd, &header, sizeof(header)) &&
+        enviar_todo(swap_conexion_fd, payload, payload_size) &&
+        recibir_todo(swap_conexion_fd, &resp, sizeof(resp)) &&
+        resp.opcode == OP_SWAP_SUSPEND_ACK &&
+        resp.payload_size == sizeof(buf) &&
+        recibir_todo(swap_conexion_fd, buf, sizeof(buf))) {
+
+        memcpy(&pid_resp, buf, sizeof(pid_resp));
+        memcpy(&exito, buf + sizeof(pid_resp), sizeof(exito));
+        ok = (pid_resp == pid && exito == 1);
+    }
+
+    pthread_mutex_unlock(&mutex_comunicacion_swap);
+    free(payload);
+
+    if (!ok) {
+        log_warning(logger, "SWAP: no se pudo suspender el PID %u (respuesta inválida o rechazo)", pid);
+    }
+    return ok;
+}
+
 t_resultado_proceso suspender_proceso(int pid) {
     t_proceso_memoria* proceso = buscar_proceso_por_pid(pid);
-    
-    // Lista para guardar dónde quedó cada segmento
-    t_list* tabla_segmentos_suspendidos = list_create();
+    if (proceso == NULL) {
+        log_error(logger, "SUSPEND: PID %d no encontrado", pid);
+        return PROCESO_DES_SUSPENDIDO;
+    }
 
-    for (int i = 0; i < list_size(proceso->contexto->tabla_segmentos); i++) {
-        t_segmento* seg = list_get(proceso->contexto->tabla_segmentos, i);
-        
-        int bloques_necesarios = ceil((double)seg->tamanio / tamanio_bloque_swap);
-        
-        t_segmento_suspendido* seg_susp = malloc(sizeof(t_segmento_suspendido));
-        seg_susp->id_segmento = seg->id_segmento;
-        seg_susp->tamanio = seg->tamanio;
-        seg_susp->bloques_swap_asignados = list_create();
+    t_list* segmentos = proceso->contexto->tabla_segmentos;
 
-        uint32_t bytes_restantes = seg->tamanio;
-        uint32_t offset = 0;
+    // 1. Tamaño total del proceso (suma de todos los segmentos)
+    uint32_t total = 0;
+    for (int i = 0; i < list_size(segmentos); i++) {
+        total += ((t_segmento*) list_get(segmentos, i))->tamanio;
+    }
 
-        for (int b = 0; b < bloques_necesarios; b++) {
-            int nro_bloque_libre = buscar_y_ocupar_bloque_libre_en_bitmap();
-            list_add(seg_susp->bloques_swap_asignados, (void*)(intptr_t)nro_bloque_libre);
-            
-            uint32_t bytes_a_leer = (bytes_restantes > tamanio_bloque_swap) ? tamanio_bloque_swap : bytes_restantes;
-            
-            // Leemos de los Memory Sticks
-            void* datos_bloque = leer_memoria_global(seg->base + offset, bytes_a_leer);
+    // 2. Juntar los datos de todos los segmentos en un buffer contiguo y guardar
+    //    la metadata {id, tamanio} (en orden) para reconstruir en la des-suspensión.
+    void* datos = (total > 0) ? malloc(total) : NULL;
+    uint32_t offset = 0;
+    t_list* tabla_suspendida = list_create();
 
-            if (datos_bloque == NULL) {
+    for (int i = 0; i < list_size(segmentos); i++) {
+        t_segmento* seg = list_get(segmentos, i);
+
+        if (seg->tamanio > 0) {
+            void* d = leer_memoria_global(seg->base, seg->tamanio);
+            if (d == NULL) {
+                free(datos);
+                list_destroy_and_destroy_elements(tabla_suspendida, free);
                 return PROCESO_DES_SUSPENDIDO;
             }
-
-            void* buffer_bloque = calloc(1, tamanio_bloque_swap);
-
-            if (buffer_bloque == NULL) {
-                free(datos_bloque);
-                return PROCESO_DES_SUSPENDIDO;
-            }
-
-            memcpy(buffer_bloque, datos_bloque, bytes_a_leer);
-            free(datos_bloque);
-
-            bool escritura_exitosa = escribir_bloque_en_swap(
-                (uint32_t) nro_bloque_libre,
-                buffer_bloque,
-                tamanio_bloque_swap);
-
-            free(buffer_bloque);
-
-            if (!escritura_exitosa) {
-                log_error(logger, "No se pudo escribir el bloque %d en SWAP", nro_bloque_libre);
-                return PROCESO_DES_SUSPENDIDO;
-            }
-
-            offset += bytes_a_leer;
-            bytes_restantes -= bytes_a_leer;
+            memcpy((char*)datos + offset, d, seg->tamanio);
+            offset += seg->tamanio;
+            free(d);
         }
-        
-        list_add(tabla_segmentos_suspendidos, seg_susp);
+
+        t_segmento_suspendido* susp = malloc(sizeof(t_segmento_suspendido));
+        susp->id_segmento = seg->id_segmento;
+        susp->tamanio     = seg->tamanio;
+        susp->bloques_swap_asignados = NULL;   // SWAP administra los bloques ahora
+        list_add(tabla_suspendida, susp);
 
         liberar_segmento_fisico(seg);
     }
-    list_destroy_and_destroy_elements(proceso->contexto->tabla_segmentos, free);
-    proceso->contexto->tabla_segmentos = tabla_segmentos_suspendidos;
-    
+
+    // 3. Mandar el proceso ENTERO a SWAP en un solo mensaje (per-proceso)
+    if (total > 0) {
+        bool ok = enviar_proceso_a_swap((uint32_t) pid, datos, total);
+        free(datos);
+        if (!ok) {
+            list_destroy_and_destroy_elements(tabla_suspendida, free);
+            return PROCESO_DES_SUSPENDIDO;
+        }
+    }
+
+    // 4. Reemplazar la tabla de segmentos por la suspendida (solo metadata)
+    list_destroy_and_destroy_elements(segmentos, free);
+    proceso->contexto->tabla_segmentos = tabla_suspendida;
     proceso->suspendido = true;
     return PROCESO_SUSPENDIDO;
 }
@@ -1364,66 +1406,68 @@ void atender_desuspension_proceso(const void* payload, uint32_t payload_size, in
 
 t_resultado_proceso des_suspender_proceso(int pid) {
     t_proceso_memoria* proceso = buscar_proceso_por_pid(pid);
-    
-    // Creamos la nueva tabla de segmentos que volverá a tener t_segmento
-    t_list* tabla_segmentos_restaurados = list_create();
-
-    for (int i = 0; i < list_size(proceso->contexto->tabla_segmentos); i++) {
-        t_segmento_suspendido* seg_susp = list_get(proceso->contexto->tabla_segmentos, i);
-        
-        // Buscamos un hueco libre en la Memoria Principal usando Best/Worst Fit
-        // El Scheduler solo debería des-suspender si validó que hay espacio sin compactar
-        t_hueco* hueco = seleccionar_hueco(seg_susp->tamanio);
-        
-        // Armamos el segmento real para RAM
-        t_segmento* nuevo_seg = malloc(sizeof(t_segmento));
-        nuevo_seg->id_segmento = seg_susp->id_segmento;
-        nuevo_seg->tamanio = seg_susp->tamanio;
-        nuevo_seg->base = hueco->base; 
-        
-        actualizar_espacio_hueco(hueco, seg_susp->tamanio); 
-
-        uint32_t bytes_restantes = seg_susp->tamanio;
-        uint32_t offset = 0;
-
-        // Traemos los datos desde SWAP bloque por bloque
-        for (int b = 0; b < list_size(seg_susp->bloques_swap_asignados); b++) {
-            // Recuperamos el número de bloque
-            int nro_bloque = (int)(intptr_t)list_get(seg_susp->bloques_swap_asignados, b);
-            
-            uint32_t bytes_a_leer = (bytes_restantes > tamanio_bloque_swap) ? tamanio_bloque_swap : bytes_restantes;
-            
-            // Leemos del módulo SWAP (Petición de red)
-            uint32_t tamanio_recuperado = 0;
-            void* buffer_bloque = leer_bloque_de_swap(proceso->pid, &tamanio_recuperado);
-
-            if (buffer_bloque == NULL) {
-                return PROCESO_SUSPENDIDO;
-            }
-
-            (void)tamanio_recuperado;
-            
-            // Escribimos en los Memory Sticks
-            escribir_memoria_global(nuevo_seg->base + offset, buffer_bloque, bytes_a_leer);
-            
-            liberar_bloque_en_bitmap(nro_bloque);
-            
-            free(buffer_bloque);
-            offset += bytes_a_leer;
-            bytes_restantes -= bytes_a_leer;
-        }
-        
-        // Agregamos el segmento ya restaurado a la lista nueva
-        list_add(tabla_segmentos_restaurados, nuevo_seg);
-
-        list_destroy(seg_susp->bloques_swap_asignados);
-        free(seg_susp);
+    if (proceso == NULL) {
+        log_error(logger, "UNSUSPEND: PID %d no encontrado", pid);
+        return PROCESO_SUSPENDIDO;
     }
-    
-    // Destruimos la tabla vieja y la pisamos con la restaurada
-    list_destroy(proceso->contexto->tabla_segmentos);
-    proceso->contexto->tabla_segmentos = tabla_segmentos_restaurados;
-    
+
+    t_list* tabla_suspendida = proceso->contexto->tabla_segmentos;
+
+    // Tamaño total esperado (suma de la metadata guardada al suspender)
+    uint32_t total_esperado = 0;
+    for (int i = 0; i < list_size(tabla_suspendida); i++) {
+        total_esperado += ((t_segmento_suspendido*) list_get(tabla_suspendida, i))->tamanio;
+    }
+
+    // 1. Traer TODO el proceso de SWAP en un solo pedido (per-proceso).
+    //    leer_bloque_de_swap ya manda OP_SWAP_UNSUSPEND {pid} y devuelve todos los datos.
+    void* datos = NULL;
+    uint32_t tamanio_recuperado = 0;
+    if (total_esperado > 0) {
+        datos = leer_bloque_de_swap(pid, &tamanio_recuperado);
+        if (datos == NULL) {
+            return PROCESO_SUSPENDIDO;
+        }
+    }
+
+    // 2. Reconstruir cada segmento en memoria con su porción de los datos (mismo orden).
+    t_list* tabla_restaurada = list_create();
+    uint32_t offset = 0;
+
+    for (int i = 0; i < list_size(tabla_suspendida); i++) {
+        t_segmento_suspendido* susp = list_get(tabla_suspendida, i);
+
+        // El Scheduler solo des-suspende si validó que hay espacio sin compactar.
+        t_hueco* hueco = seleccionar_hueco(susp->tamanio);
+
+        t_segmento* nuevo = malloc(sizeof(t_segmento));
+        nuevo->id_segmento = susp->id_segmento;
+        nuevo->tamanio     = susp->tamanio;
+        nuevo->base        = hueco->base;
+        actualizar_espacio_hueco(hueco, susp->tamanio);
+
+        if (susp->tamanio > 0) {
+            escribir_memoria_global(nuevo->base, (char*)datos + offset, susp->tamanio);
+            offset += susp->tamanio;
+        }
+
+        list_add(tabla_restaurada, nuevo);
+
+        if (susp->bloques_swap_asignados != NULL) {
+            list_destroy(susp->bloques_swap_asignados);
+        }
+        free(susp);
+    }
+
+    if (datos != NULL) free(datos);
+
+    // 3. El proceso ya está de vuelta en memoria: liberar sus bloques en SWAP.
+    if (total_esperado > 0) {
+        liberar_proceso_en_swap((uint32_t) pid);
+    }
+
+    list_destroy(tabla_suspendida);
+    proceso->contexto->tabla_segmentos = tabla_restaurada;
     proceso->suspendido = false;
     return PROCESO_DES_SUSPENDIDO;
 }
