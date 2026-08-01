@@ -280,6 +280,8 @@ void* manejar_io(void* arg) {
             pthread_mutex_lock(&mutex_cola_susp_ready);
             list_add(cola_susp_ready, proceso);
             pthread_mutex_unlock(&mutex_cola_susp_ready);
+
+            dessuspender_proceso();
         }
 
         free(payload);
