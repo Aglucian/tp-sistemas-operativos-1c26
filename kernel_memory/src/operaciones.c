@@ -1188,12 +1188,11 @@ void atender_escritura_datos(const void* payload, uint32_t payload_size, int soc
 // ---- SUSPENCION DE PROCESO ----
 
 void atender_suspension_proceso(const void* payload, uint32_t payload_size, int socket) {
-    (void) socket;
-
     uint32_t pid;
 
     if (payload == NULL || payload_size != sizeof(pid)) {
         log_error(logger,"Tamaño inválido para suspender proceso: %u",payload_size);
+        enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
         return;
     }
 
@@ -1203,9 +1202,11 @@ void atender_suspension_proceso(const void* payload, uint32_t payload_size, int 
 
     if (resultado != PROCESO_SUSPENDIDO) {
         log_error(logger,"No se pudo suspender el proceso %u",pid);
+        enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
         return;
     }
 
+    enviar_mensaje(socket, OPCODE_ACK, NULL, 0);
 }
 
 // Envia el proceso ENTERO a SWAP en un solo mensaje (protocolo per-proceso, doc KM-SWAP):
