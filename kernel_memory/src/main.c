@@ -49,6 +49,10 @@ int main(int argc, char* argv[]) {
         memory_sticks = NULL;
         pthread_mutex_destroy(&mutex_memory_sticks);
 
+        list_destroy(cpus_conectadas);
+        cpus_conectadas = NULL;
+        pthread_mutex_destroy(&mutex_cpus_conectadas);
+
         config_destroy(aConfig);
         log_destroy(logger);
         

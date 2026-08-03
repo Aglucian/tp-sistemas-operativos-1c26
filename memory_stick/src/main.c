@@ -2,23 +2,25 @@
 #include <utils/hello.h>
 
 int main(int argc, char* argv[]) {
-    
+
 saludar("memory_stick");
 
 // valido parametros
-// ./bin/memory_stick [Archivo Config] [Tamaño]
-if (argc != 3) {
-    fprintf(stderr, "Uso: %s [Config] [Tamaño]\n", argv[0]);
+// ./bin/memory_stick [Archivo Config] [Indice] [Tamaño]
+if (argc != 4) {
+    fprintf(stderr, "Uso: %s [Config] [Indice] [Tamaño]\n", argv[0]);
     return EXIT_FAILURE;
 }
 
 t_log* logger;
 t_config* config;
 t_config_memory_stick config_memory_stick;
-    
+
 void* memoria_principal;
 char* ruta_config = argv[1];
-int tamano_memoria = atoi(argv[2]);
+int indice = atoi(argv[2]);
+int tamano_memoria = atoi(argv[3]);
+char puerto_escucha_str[16];
 pthread_mutex_t mutex_memoria;
 
 int conexion_kernel_memory;
@@ -32,6 +34,11 @@ config = iniciar_config(ruta_config);
 log_info(logger,"Config creada con exito");
 config_memory_stick = cargar_configuracion(config);
 log_info(logger,"Config cargada con exito");
+
+// calculo puerto de escucha sumando el indice al puerto base
+int puerto_base = atoi(config_memory_stick.puerto_escucha);
+sprintf(puerto_escucha_str, "%d", puerto_base + indice);
+log_info(logger, "Memory Stick indice=%d, puerto=%s (base=%d)", indice, puerto_escucha_str, puerto_base);
 
 // reservo con malloc() la cantidad de memoria
 memoria_principal = malloc(tamano_memoria);
@@ -50,7 +57,7 @@ log_info(logger, "Conexión creada con Kernel Memory");
 
 t_ms_identificacion identificacion = {
     .tamanio_bytes = (uint32_t) tamano_memoria,
-    .puerto_cpus = (uint32_t) atoi(config_memory_stick.puerto_escucha)
+    .puerto_cpus = (uint32_t) atoi(puerto_escucha_str)
 };
 
 if (!enviar_mensaje_memory_stick(
@@ -106,7 +113,7 @@ if (resultado_hilo_kernel_memory == 0) {
 }
 
 // escuchar conexiones de CPUs -- rol servidor
-char* puerto_escucha = config_memory_stick.puerto_escucha;
+char* puerto_escucha = puerto_escucha_str;
 int socket_servidor = crear_servidor(puerto_escucha, logger);
 log_info(logger, "Memory Stick listo para recibir CPUs en puerto %s", puerto_escucha);
 

@@ -286,6 +286,7 @@ void* atender_cliente_cpu(void* arg) {
         }
     }
 
+    desregistrar_cpu(socket_cpu);
     close(socket_cpu);
     return NULL;
 }
@@ -394,7 +395,9 @@ bool registrar_memory_stick(
     memory_stick->base_global = tamanio_memoria_total;
 
     list_add(memory_sticks, memory_stick);
-    
+
+    uint32_t base_asignada = memory_stick->base_global;
+
     tamanio_memoria_total += tamanio;
 
     pthread_mutex_unlock(&mutex_memory_sticks);
@@ -403,6 +406,9 @@ bool registrar_memory_stick(
     pthread_mutex_unlock(&mutex_registro_memory_stick);
 
     notificar_memoria_disponible_al_scheduler();
+
+    notificar_nuevo_ms_a_cpus(base_asignada, tamanio, puerto_cpus);
+
     return true;
 }
 
@@ -505,7 +511,84 @@ bool atender_handshake_cpu(int socket_cpu,const void* payload,uint32_t payload_s
 
     log_info(logger, "## CPU %s Conectada", identificacion.cpu_id);
 
-    return enviar_mensaje(socket_cpu, OPCODE_ACK, NULL, 0);
+    if (!enviar_mensaje(socket_cpu, OPCODE_ACK, NULL, 0)) {
+        return false;
+    }
+
+    registrar_cpu(socket_cpu);
+
+    notificar_todos_los_ms_a_cpu(socket_cpu);
+
+    return true;
+}
+
+void registrar_cpu(int socket) {
+    pthread_mutex_lock(&mutex_cpus_conectadas);
+    list_add(cpus_conectadas, (void*)(intptr_t) socket);
+    pthread_mutex_unlock(&mutex_cpus_conectadas);
+}
+
+void desregistrar_cpu(int socket) {
+    pthread_mutex_lock(&mutex_cpus_conectadas);
+    for (int i = 0; i < list_size(cpus_conectadas); i++) {
+        int s = (int)(intptr_t) list_get(cpus_conectadas, i);
+        if (s == socket) {
+            list_remove(cpus_conectadas, i);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mutex_cpus_conectadas);
+}
+
+void notificar_nuevo_ms_a_cpus(uint32_t base, uint32_t tamanio, uint32_t puerto_cpus) {
+    char ip_str[64] = "127.0.0.1";
+    uint32_t ip_len = (uint32_t) strlen(ip_str);
+
+    uint32_t payload_size = sizeof(uint32_t) * 4 + ip_len;
+    char* payload = malloc(payload_size);
+
+    uint32_t offset = 0;
+    memcpy(payload + offset, &ip_len, sizeof(uint32_t)); offset += sizeof(uint32_t);
+    memcpy(payload + offset, &puerto_cpus, sizeof(uint32_t)); offset += sizeof(uint32_t);
+    memcpy(payload + offset, &base, sizeof(uint32_t)); offset += sizeof(uint32_t);
+    memcpy(payload + offset, &tamanio, sizeof(uint32_t)); offset += sizeof(uint32_t);
+    memcpy(payload + offset, ip_str, ip_len);
+
+    pthread_mutex_lock(&mutex_cpus_conectadas);
+    int n_cpus = list_size(cpus_conectadas);
+
+    for (int i = 0; i < n_cpus; i++) {
+        int s = (int)(intptr_t) list_get(cpus_conectadas, i);
+        if (!enviar_mensaje(s, OPCODE_NEW_MS_INFO, payload, payload_size)) {
+            log_warning(logger, "No se pudo notificar nuevo MS a CPU en socket %d", s);
+        } else {
+            log_info(logger, "Notificado nuevo MS (base=%u, tam=%u, puerto=%u) a CPU en socket %d",
+                     base, tamanio, puerto_cpus, s);
+        }
+    }
+    pthread_mutex_unlock(&mutex_cpus_conectadas);
+
+    free(payload);
+}
+
+void notificar_todos_los_ms_a_cpu(int socket_cpu) {
+    pthread_mutex_lock(&mutex_memory_sticks);
+    int n_ms = list_size(memory_sticks);
+    t_memory_stick** snapshot = NULL;
+
+    if (n_ms > 0) {
+        snapshot = malloc(sizeof(t_memory_stick*) * n_ms);
+        for (int i = 0; i < n_ms; i++) {
+            snapshot[i] = (t_memory_stick*) list_get(memory_sticks, i);
+        }
+    }
+    pthread_mutex_unlock(&mutex_memory_sticks);
+
+    for (int i = 0; i < n_ms; i++) {
+        notificar_nuevo_ms_a_cpus(snapshot[i]->base_global, snapshot[i]->tamanio, snapshot[i]->puerto_cpus);
+    }
+
+    if (snapshot) free(snapshot);
 }
 
 bool recibir_mensaje_cpu(int socket_cpu,uint32_t* opcode,void** payload,uint32_t* payload_size) {

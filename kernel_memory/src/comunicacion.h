@@ -33,4 +33,11 @@ bool enviar_al_scheduler(uint32_t opcode, const void* payload, uint32_t payload_
 void notificar_memoria_disponible_al_scheduler();
 void notificar_memoria_corrupta_al_scheduler();
 
+// Notificación de nuevo Memory Stick a CPUs
+#define OPCODE_NEW_MS_INFO 0x0901
+void notificar_nuevo_ms_a_cpus(uint32_t base, uint32_t tamanio, uint32_t puerto_cpus);
+void notificar_todos_los_ms_a_cpu(int socket_cpu);
+void registrar_cpu(int socket);
+void desregistrar_cpu(int socket);
+
 #endif

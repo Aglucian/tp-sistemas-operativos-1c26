@@ -25,6 +25,7 @@ typedef struct {
     t_list* procesos;
     t_list* huecos_libres;
     t_list* memory_sticks;
+    t_list* cpus_conectadas;
 
     uint32_t tamanio_memoria_total;
 
@@ -34,6 +35,7 @@ typedef struct {
     pthread_mutex_t mutex_procesos;
     pthread_mutex_t mutex_huecos;
     pthread_mutex_t mutex_memory_sticks;
+    pthread_mutex_t mutex_cpus_conectadas;
 } t_kernel_memory;
 
 typedef struct {
@@ -64,6 +66,7 @@ extern int cpu_fd;
 extern t_list* memory_sticks;
 extern t_list* huecos_libres;
 extern t_list* procesos;
+extern t_list* cpus_conectadas;
 
 extern uint32_t tamanio_memoria_total;
 
@@ -73,4 +76,5 @@ extern pthread_mutex_t mutex_procesos;
 extern pthread_mutex_t mutex_comunicacion_swap;
 extern pthread_mutex_t mutex_bitmap_swap;
 extern pthread_mutex_t mutex_operaciones_memoria;
+extern pthread_mutex_t mutex_cpus_conectadas;
 #endif

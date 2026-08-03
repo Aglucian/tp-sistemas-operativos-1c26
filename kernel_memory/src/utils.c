@@ -15,6 +15,7 @@ int cpu_fd;
 t_list* memory_sticks;
 t_list* huecos_libres;
 t_list* procesos;
+t_list* cpus_conectadas;
 
 uint32_t tamanio_memoria_total;
 
@@ -24,6 +25,7 @@ pthread_mutex_t mutex_procesos;
 pthread_mutex_t mutex_comunicacion_swap;
 pthread_mutex_t mutex_bitmap_swap;
 pthread_mutex_t mutex_operaciones_memoria;
+pthread_mutex_t mutex_cpus_conectadas;
 
 
 
@@ -46,10 +48,11 @@ t_config_kernel_memory cargar_configuracion_memory(t_config* config) {
 }
 
 void inicializar_estructuras_kernel_memory() {
-    
+
     memory_sticks = list_create();
     huecos_libres = list_create();
     procesos = list_create();
+    cpus_conectadas = list_create();
 
     tamanio_memoria_total = 0;
 
@@ -59,4 +62,5 @@ void inicializar_estructuras_kernel_memory() {
     pthread_mutex_init(&mutex_comunicacion_swap, NULL);
     pthread_mutex_init(&mutex_bitmap_swap, NULL);
     pthread_mutex_init(&mutex_operaciones_memoria, NULL);
+    pthread_mutex_init(&mutex_cpus_conectadas, NULL);
 }
